@@ -1,0 +1,96 @@
+@import "tailwindcss";
+
+@theme {
+  --color-canvas: #f6f7f9;
+  --color-surface: #ffffff;
+  --color-ink: #101828;
+  --color-ink-soft: #344054;
+  --color-muted: #667085;
+  --color-faint: #98a2b3;
+  --color-line: #e4e7ec;
+  --color-line-strong: #d0d5dd;
+
+  --color-brand: #14505c;
+  --color-brand-soft: #e6f2f4;
+  --color-ok: #067647;
+  --color-ok-soft: #ecfdf3;
+  --color-warn: #b54708;
+  --color-warn-soft: #fff6ed;
+  --color-info: #175cd3;
+  --color-info-soft: #eff8ff;
+
+  --radius-card: 14px;
+
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto,
+    "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+}
+
+@layer base {
+  html {
+    -webkit-text-size-adjust: 100%;
+  }
+
+  body {
+    background-color: var(--color-canvas);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    font-size: 15px;
+    line-height: 1.5;
+    -webkit-font-smoothing: antialiased;
+  }
+
+  ::selection {
+    background-color: var(--color-brand-soft);
+  }
+
+  /* Видимый фокус для клавиатуры — на всех интерактивных элементах. */
+  :where(a, button, [tabindex]):focus-visible {
+    outline: 2px solid var(--color-brand);
+    outline-offset: 2px;
+    border-radius: 6px;
+  }
+}
+
+@layer components {
+  .card {
+    background-color: var(--color-surface);
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+  }
+
+  /*
+   * Раскладка карточки заявки.
+   * На телефоне порядок задан так, чтобы статус, итог и счёт были видны
+   * до длинного списка позиций; на широком экране — две колонки.
+   */
+  .order-grid {
+    display: grid;
+    gap: 1.25rem;
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "pipeline"
+      "aside"
+      "positions"
+      "events";
+  }
+
+  .order-grid > * {
+    min-width: 0;
+  }
+
+  @media (min-width: 1024px) {
+    .order-grid {
+      grid-template-columns: minmax(0, 1fr) 368px;
+      align-items: start;
+      grid-template-areas:
+        "pipeline  aside"
+        "positions aside"
+        "events    aside";
+    }
+
+    .order-grid > * {
+      align-self: start;
+    }
+  }
+}

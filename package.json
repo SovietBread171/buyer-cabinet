@@ -1,0 +1,20 @@
+{
+  "name": "buyer-cabinet",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Прототип личного кабинета покупателя: карточка заявки №853933",
+  "packageManager": "pnpm@10.18.2",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "pnpm --parallel --filter \"./apps/*\" dev",
+    "dev:api": "pnpm --filter @buyer-cabinet/api dev",
+    "dev:web": "pnpm --filter @buyer-cabinet/web dev",
+    "build": "pnpm -r build",
+    "start": "pnpm --parallel --filter \"./apps/*\" start",
+    "test": "pnpm -r test",
+    "typecheck": "pnpm -r typecheck",
+    "seed": "pnpm --filter @buyer-cabinet/api seed"
+  }
+}

@@ -1,0 +1,32 @@
+node_modules/
+dist/
+.next/
+out/
+*.tsbuildinfo
+
+# локальная БД и рантайм-данные (создаётся командой pnpm seed / при первом запуске)
+apps/api/data/*
+!apps/api/data/.gitkeep
+
+# окружение
+.env
+.env.local
+.env.*.local
+!.env.example
+
+# ОС / редакторы
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
+
+# логи
+*.log
+npm-debug.log*
+pnpm-debug.log*
+
+# тестовые артефакты
+coverage/
+playwright-report/
+test-results/

@@ -266,9 +266,15 @@ test.describe('состояния маршрута', () => {
 
     const box = await page.locator('#demo').boundingBox();
     const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
-    // Блок прижат к правому нижнему углу: на телефоне он поднят над кнопкой «Итог и счёт».
-    expect(viewport.width - (box!.x + box!.width)).toBeLessThan(40);
-    expect(viewport.height - (box!.y + box!.height)).toBeLessThan(100);
+    // Блок прижат к правому нижнему углу и виден на экране: на телефоне он
+    // поднят над кнопкой «Итог и счёт». Отрицательный зазор означал бы, что
+    // блок уехал за пределы экрана.
+    const rightGap = viewport.width - (box!.x + box!.width);
+    const bottomGap = viewport.height - (box!.y + box!.height);
+    expect(rightGap).toBeGreaterThanOrEqual(0);
+    expect(rightGap).toBeLessThan(40);
+    expect(bottomGap).toBeGreaterThanOrEqual(0);
+    expect(bottomGap).toBeLessThan(100);
 
     await page.click('#demoToggle');
     await expect(page.locator('#demoPanel')).toBeVisible();

@@ -222,6 +222,94 @@ header .wrap.line {
   line-height: 1.4;
 }
 
+/* --- Демо-режим: свёрнутый блок в правом нижнем углу ---------------------- */
+
+#demo {
+  position: fixed;
+  right: 16px;
+  bottom: 16px;
+  z-index: 5;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 10px;
+}
+
+#demoToggle {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  background: #123149;
+  color: #a0f0dd;
+  box-shadow: 0 7px 24px #08203942;
+}
+
+#demoToggle:hover {
+  background: #1b4560;
+}
+
+#demoToggle svg {
+  width: 21px;
+  height: 21px;
+}
+
+#demoPanel {
+  width: 268px;
+  max-height: 62vh;
+  overflow: auto;
+  padding: 12px 14px 8px;
+  background: var(--paper);
+  border-radius: 14px;
+  box-shadow: 0 12px 34px #08203938;
+  text-align: left;
+}
+
+#demoPanel h2 {
+  font-size: 14px;
+  letter-spacing: -0.2px;
+}
+
+#demoPanel .hint {
+  margin: 4px 0 10px;
+  color: var(--dim);
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+#demoPanel #play > span:not([hidden]) {
+  display: flex;
+  align-items: center;
+}
+
+#demoPanel #play {
+  width: 100%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  min-height: 38px;
+  margin-bottom: 8px;
+  border-radius: 9px;
+  background: linear-gradient(#087d71, #00675f);
+  color: #fff;
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#demoPanel #play:hover {
+  background: #005a54;
+}
+
+#demoPanel .choice {
+  font-size: 13px;
+  padding: 9px 2px;
+  color: var(--ink);
+}
+
+#demoPanel .choice:hover {
+  background: #f2f7f8;
+}
+
 /* --- Телефон: контент во всю ширину, без боковых полей -------------------- */
 
 @media (max-width: 700px) {

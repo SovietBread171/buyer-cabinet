@@ -15,6 +15,7 @@ export interface LoadedOrder {
   stage: Stage;
   createdAt: string;
   updatedAt: string;
+  notificationsReadAt: string | null;
 }
 
 interface OrderRow {
@@ -26,6 +27,7 @@ interface OrderRow {
   invoice_is_training: number;
   invoice_note: string | null;
   stage: string;
+  notifications_read_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -75,6 +77,7 @@ export function loadOrder(db: Db, number: string): LoadedOrder | null {
     stage: row.stage as Stage,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
+    notificationsReadAt: row.notifications_read_at ?? null,
   };
 }
 
@@ -184,6 +187,24 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
   applyStage(db, record.number, DEFAULT_STAGE, now);
 }
 
+/**
+ * Отмечает уведомления прочитанными: запоминаем время последнего входящего
+ * события текущего этапа, чтобы следующее событие снова считалось новым.
+ */
+export function markNotificationsRead(
+  db: Db,
+  orderNumber: string,
+  readAt: string | null,
+  now: Date = new Date(),
+): void {
+  if (readAt === null) return;
+  db.prepare('UPDATE orders SET notifications_read_at = ?, updated_at = ? WHERE number = ?').run(
+    readAt,
+    now.toISOString(),
+    orderNumber,
+  );
+}
+
 export interface ApplyStageResult {
   ok: true;
   stage: Stage;
@@ -249,11 +270,11 @@ export function applyStage(
       }
     });
 
-    db.prepare('UPDATE orders SET stage = ?, updated_at = ? WHERE number = ?').run(
-      stage,
-      now.toISOString(),
-      orderNumber,
-    );
+    // В демо-режиме переход на другой этап сбрасывает отметку о прочтении:
+    // на новом этапе у покупателя снова есть новые уведомления.
+    db.prepare(
+      'UPDATE orders SET stage = ?, notifications_read_at = NULL, updated_at = ? WHERE number = ?',
+    ).run(stage, now.toISOString(), orderNumber);
   });
 
   return { ok: true, stage, matchedCount };

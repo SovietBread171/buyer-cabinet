@@ -26,6 +26,7 @@ export const ICON_PATHS = {
   chat: 'M3 4h18v13H9l-6 4zM7 9h10m-10 4h6',
   box: 'M3 7l9-5 9 5v10l-9 5-9-5zM3 7l9 5 9-5m-9 5v10M8 5l9 5',
   clock: 'M22 12a10 10 0 1 1-20 0 10 10 0 0 1 20 0ZM12 6v6l4 2',
+  bell: 'M6 9a6 6 0 1 1 12 0c0 5 2 6 2 6H4s2-1 2-6M10 20a2 2 0 0 0 4 0',
 } as const;
 
 export type IconName = keyof typeof ICON_PATHS;

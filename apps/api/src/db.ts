@@ -26,6 +26,8 @@ CREATE TABLE IF NOT EXISTS orders (
   invoice_is_training   INTEGER NOT NULL DEFAULT 1,
   invoice_note          TEXT,
   stage                 TEXT NOT NULL,
+  -- Когда покупатель последний раз открывал уведомления.
+  notifications_read_at TEXT,
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL
 );
@@ -61,7 +63,18 @@ export function openDb(dbPath: string = config.dbPath): Db {
   db.exec('PRAGMA journal_mode = WAL');
   db.exec('PRAGMA foreign_keys = ON');
   db.exec(SCHEMA);
+  migrate(db);
   return db;
+}
+
+/** Догоняющие миграции для баз, созданных предыдущей версией схемы. */
+function migrate(db: Db): void {
+  const columns = db.prepare('PRAGMA table_info(orders)').all() as unknown as Array<{ name: string }>;
+  const names = new Set(columns.map((column) => column.name));
+
+  if (!names.has('notifications_read_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN notifications_read_at TEXT');
+  }
 }
 
 /**

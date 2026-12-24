@@ -8,11 +8,11 @@ import {
   type RouteStepView,
 } from '@buyer-cabinet/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyStage, invoiceUrl, stageByIndex } from '@/lib/client-api';
+import { applyStage, invoiceUrl, markNotificationsRead, stageByIndex } from '@/lib/client-api';
 import { Icon, Logo, type IconName } from './Icon';
 
 type ViewName = 'home' | 'order' | 'product';
-type DialogName = null | 'payer' | 'confirm' | 'invoice' | 'scenarios';
+type DialogName = null | 'payer' | 'confirm' | 'invoice' | 'scenarios' | 'notifications';
 
 const SCENARIO_LENGTH = 10;
 const LAST_STAGE = SCENARIO_LENGTH - 1;
@@ -36,6 +36,8 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   const [term, setTerm] = useState('');
   const [logOpen, setLogOpen] = useState(false);
   const [dialog, setDialog] = useState<DialogName>(null);
+  const [demoOpen, setDemoOpen] = useState(false);
+  const [unreadSnapshot, setUnreadSnapshot] = useState<string[]>([]);
   const [playing, setPlaying] = useState(false);
   const [paused, setPaused] = useState(false);
   const [compact, setCompact] = useState(false);
@@ -58,6 +60,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
 
   const qty = view.matchedCount;
   const itemCount = view.items.length;
+  const unread = view.notifications.unreadCount;
 
   // --- Переключение этапов -------------------------------------------------
 
@@ -248,9 +251,27 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     if (!dialog && node.open) node.close();
   }, [dialog]);
 
+  // Открыли уведомления — помечаем их прочитанными, но ещё показываем,
+  // какие именно были новыми.
+  useEffect(() => {
+    if (dialog !== 'notifications') return;
+    if (view.notifications.unreadCount === 0) return;
+    setUnreadSnapshot(view.notifications.items.filter((item) => item.unread).map((item) => item.id));
+    void (async () => {
+      try {
+        setView(await markNotificationsRead());
+      } catch {
+        // счётчик просто останется — ручка не критичная для просмотра
+      }
+    })();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dialog]);
+
   const dialogTitle =
     dialog === 'payer'
-      ? 'Плательщик'
+      ? 'Реквизиты плательщика'
+      : dialog === 'notifications'
+        ? 'Уведомления'
       : dialog === 'confirm'
         ? 'Подтвердить предложение?'
         : dialog === 'invoice'
@@ -269,40 +290,30 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
             <Logo />
             Мои заявки
           </a>
+
           <button
-            id="org"
-            title="Реквизиты плательщика"
-            aria-label="Плательщик"
-            onClick={() => setDialog('payer')}
+            id="bell"
+            aria-label={`Уведомления${unread ? `, непрочитанных: ${unread}` : ''}`}
+            onClick={() => setDialog('notifications')}
           >
-            <Icon name="building" />
-            Плательщик
+            <Icon name="bell" />
+            {unread > 0 ? <span id="bellCount">({unread})</span> : null}
           </button>
+
+          {view.payerVisible ? (
+            <button
+              id="org"
+              title="Реквизиты плательщика"
+              aria-label="Реквизиты плательщика"
+              onClick={() => setDialog('payer')}
+            >
+              <Icon name="building" />
+              Реквизиты
+            </button>
+          ) : null}
+
           <div id="mini" hidden={!(compact && route.name === 'order')}>
             № {view.number} · {view.badge}
-          </div>
-          <div className="controls" hidden={route.name !== 'order'}>
-            <button
-              id="play"
-              aria-label={playLabel}
-              aria-pressed={playing}
-              onClick={() => void togglePlay()}
-            >
-              <span hidden={playing}>
-                <Icon name="play" />
-              </span>
-              <span hidden={!playing}>
-                <Icon name="pause" />
-              </span>
-              <span id="playLabel">{playLabel}</span>
-            </button>
-            <button
-              id="options"
-              aria-label="Выбрать демосценарий"
-              onClick={() => setDialog('scenarios')}
-            >
-              <Icon name="settings" />
-            </button>
           </div>
         </div>
       </header>
@@ -521,6 +532,30 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                     </a>
                   </div>
                 </div>
+
+                {view.payerVisible ? (
+                  <div id="payer">
+                    <div className="line">
+                      <span className="filetype">
+                        <Icon name="building" />
+                      </span>
+                      <div>
+                        <b>Плательщик</b>
+                        <small>{view.payer.name}</small>
+                      </div>
+                    </div>
+                    <dl>
+                      <dt>ИНН</dt>
+                      <dd>{view.payer.inn}</dd>
+                      <dt>КПП</dt>
+                      <dd>{view.payer.kpp}</dd>
+                      <dt>Адрес</dt>
+                      <dd>{view.payer.address}</dd>
+                      <dt>Почта</dt>
+                      <dd>{view.payer.email}</dd>
+                    </dl>
+                  </div>
+                ) : null}
               </section>
             </aside>
           </div>
@@ -531,6 +566,53 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
         <strong>ООО «Учебный поставщик»</strong>
         <span>Учебные данные. Документы не предназначены для оплаты.</span>
       </footer>
+
+      {route.name === 'order' ? (
+        <div id="demo">
+          {demoOpen ? (
+            <div id="demoPanel">
+              <h2>Демо-режим</h2>
+              <p className="hint">
+                Переключение этапов заявки — часть прототипа, покупателю этот блок не показывается.
+              </p>
+              <button
+                id="play"
+                aria-label={playLabel}
+                aria-pressed={playing}
+                onClick={() => void togglePlay()}
+              >
+                <span hidden={playing}>
+                  <Icon name="play" />
+                </span>
+                <span hidden={!playing}>
+                  <Icon name="pause" />
+                </span>
+                <span id="playLabel">{playLabel}</span>
+              </button>
+              {view.demo.scenarios.map((scenario) => (
+                <button
+                  key={scenario.index}
+                  className="choice"
+                  data-state={scenario.index}
+                  onClick={() => void advance(scenario.index)}
+                >
+                  {scenario.title}
+                  {scenario.index === view.stageIndex ? <Icon name="check" /> : null}
+                </button>
+              ))}
+            </div>
+          ) : null}
+          <button
+            id="demoToggle"
+            aria-expanded={demoOpen}
+            aria-label="Демо-режим"
+            title="Демо-режим"
+            onClick={() => setDemoOpen((open) => !open)}
+          >
+            <Icon name={demoOpen ? 'close' : 'settings'} />
+          </button>
+        </div>
+      ) : null}
 
       <dialog ref={dialogRef} aria-labelledby="dialogTitle" onClose={() => setDialog(null)}>
         <div className="line head">
@@ -552,11 +634,8 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
               downloadName={view.invoice.downloadName}
             />
           ) : null}
-          {dialog === 'scenarios' ? (
-            <ScenariosDialog
-              view={view}
-              onPick={(index) => void advance(index)}
-            />
+          {dialog === 'notifications' ? (
+            <NotificationsDialog view={view} unreadIds={unreadSnapshot} />
           ) : null}
         </div>
       </dialog>
@@ -851,26 +930,34 @@ function InvoiceDialog({
   );
 }
 
-function ScenariosDialog({
+function NotificationsDialog({
   view,
-  onPick,
+  unreadIds,
 }: {
   view: OrderView;
-  onPick: (index: number) => void;
+  unreadIds: string[];
 }) {
+  const items = view.notifications.items;
+  if (items.length === 0) {
+    return <p>Пока нет уведомлений по заявке.</p>;
+  }
+
   return (
-    <>
-      {view.demo.scenarios.map((scenario) => (
-        <button
-          key={scenario.index}
-          className="choice"
-          data-state={scenario.index}
-          onClick={() => onPick(scenario.index)}
-        >
-          {scenario.title}
-          {scenario.index === view.stageIndex ? <Icon name="check" /> : null}
-        </button>
+    <ol>
+      {items.map((item) => (
+        <li key={item.id} className={unreadIds.includes(item.id) ? 'unread' : undefined}>
+          <span>
+            <Icon name={item.icon} />
+          </span>
+          <div>
+            <small>
+              {item.when} · {item.who}
+            </small>
+            <b>{item.title}</b>
+            <p>{item.message}</p>
+          </div>
+        </li>
       ))}
-    </>
+    </ol>
   );
 }

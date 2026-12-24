@@ -39,3 +39,17 @@ export async function applyStage(stage: Stage): Promise<OrderView> {
 export function invoiceUrl(path: string): string {
   return `${PUBLIC_API_URL}${path}`;
 }
+
+/** Отмечает уведомления прочитанными и возвращает обновлённое представление. */
+export async function markNotificationsRead(): Promise<OrderView> {
+  const response = await fetch(`${PUBLIC_API_URL}/api/orders/${ORDER_NUMBER}/notifications/read`, {
+    method: 'POST',
+  });
+
+  if (!response.ok) {
+    throw new Error(`Не удалось отметить уведомления прочитанными (код ${response.status})`);
+  }
+
+  const payload = (await response.json()) as { order: OrderView };
+  return payload.order;
+}

@@ -1,5 +1,6 @@
 import type { Metadata, Viewport } from 'next';
 import './style.css';
+import './prototype.css';
 
 export const metadata: Metadata = {
   title: 'Заявка № 853933',

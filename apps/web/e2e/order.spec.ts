@@ -34,7 +34,7 @@ test.afterAll(async ({ request }) => {
 });
 
 test.describe('карточка заявки', () => {
-  test('показывает номер, этап, реквизиты и итог 131 786 ₽', async ({ page }) => {
+  test('показывает номер, этап и итог 131 786 ₽', async ({ page }) => {
     await expect(page.getByRole('heading', { name: /Заявка\s*№\s*853933/ })).toBeVisible();
     await expect(page.locator('#badge')).toHaveText('Подбираем товары');
 
@@ -43,12 +43,28 @@ test.describe('карточка заявки', () => {
     expect(text).toContain('За 9 позиций');
     expect(text).toContain('Подобрано 9 из 10');
 
-    // Реквизиты плательщика — в диалоге по кнопке в шапке.
-    await page.click('#org');
+    // Реквизиты до оплаты не показываются: они нужны только к оплате.
+    await expect(page.locator('#payer')).toHaveCount(0);
+    await expect(page.locator('#org')).toHaveCount(0);
+  });
+
+  test('счётчик уведомлений мигает и обнуляется после прочтения', async ({ page }) => {
+    // На этапе подбора входящих уведомлений два: заявка получена и подбор начат.
+    await expect(page.locator('#bellCount')).toHaveText('(2)');
+
+    await page.click('#bell');
+    await expect(page.locator('#dialogTitle')).toHaveText('Уведомления');
     const dialog = await normalize(await page.locator('dialog').innerText());
-    expect(dialog).toContain('ООО Учебный покупатель');
-    expect(dialog).toContain('0000000000');
-    expect(dialog).toContain('buyer@example.com');
+    expect(dialog).toContain('Заявка получена');
+    expect(dialog).toContain('Подбираем товары');
+    expect(dialog).toContain('Поставщик');
+
+    await page.click('#close');
+    await expect(page.locator('#bellCount')).toHaveCount(0);
+
+    // Новый этап — новые уведомления.
+    await setStage(page, 'clarification');
+    await expect(page.locator('#bellCount')).toHaveText('(3)');
   });
 
   test('неподобранная позиция не выглядит бесплатной или ошибочной', async ({ page }) => {
@@ -164,6 +180,21 @@ test.describe('состояния маршрута', () => {
     await expect(page.locator('#steps li')).toHaveCount(8);
   });
 
+  test('ожидает оплаты: появляются реквизиты плательщика', async ({ page }) => {
+    await setStage(page, 'awaiting_payment');
+
+    await expect(page.locator('#badge')).toHaveText('Ожидает оплаты');
+    await expect(page.locator('#payer')).toBeVisible();
+    const payer = normalize(await page.locator('#payer').innerText());
+    expect(payer).toContain('ООО Учебный покупатель');
+    expect(payer).toContain('0000000000');
+    expect(payer).toContain('buyer@example.com');
+
+    await page.click('#org');
+    await expect(page.locator('#dialogTitle')).toHaveText('Реквизиты плательщика');
+    await page.click('#close');
+  });
+
   test('оплачено: первая поставка на сборке, счёт окончательный', async ({ page }) => {
     await setStage(page, 'assembly');
 
@@ -172,6 +203,8 @@ test.describe('состояния маршрута', () => {
     const text = await bodyText(page);
     expect(text).toContain('10 позиций · 106 шт.');
     expect(text).toContain('На сборке');
+    // Реквизиты остаются доступны и после оплаты.
+    await expect(page.locator('#payer')).toBeVisible();
   });
 
   test('доставлено: все этапы пройдены, появляется вторая сборка', async ({ page }) => {
@@ -190,10 +223,20 @@ test.describe('состояния маршрута', () => {
     expect(await bodyText(page)).toContain('В пути');
   });
 
-  test('демо-сценарий переключает этап из диалога', async ({ page }) => {
-    await page.click('#options');
-    await expect(page.locator('#dialogTitle')).toHaveText('Демосценарий');
-    await page.locator('.choice').nth(3).click();
+  test('демо-блок свёрнут в углу и переключает этап', async ({ page }) => {
+    // По умолчанию панель демо скрыта — виден только переключатель.
+    await expect(page.locator('#demoPanel')).toHaveCount(0);
+    await expect(page.locator('#demoToggle')).toBeVisible();
+
+    const box = await page.locator('#demo').boundingBox();
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    // Блок прижат к правому нижнему углу: на телефоне он поднят над кнопкой «Итог и счёт».
+    expect(viewport.width - (box!.x + box!.width)).toBeLessThan(40);
+    expect(viewport.height - (box!.y + box!.height)).toBeLessThan(100);
+
+    await page.click('#demoToggle');
+    await expect(page.locator('#demoPanel')).toBeVisible();
+    await page.locator('.choice[data-state="3"]').click();
 
     await expect(page.locator('#badge')).toHaveText('Предложение готово');
     expect(await bodyText(page)).toContain('136 746 ₽');

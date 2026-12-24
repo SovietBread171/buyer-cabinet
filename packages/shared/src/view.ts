@@ -90,6 +90,17 @@ export interface RouteStepView {
   ariaLabel: string;
 }
 
+export interface NotificationView {
+  id: string;
+  icon: EventIcon;
+  iso: string;
+  when: string;
+  who: string;
+  title: string;
+  message: string;
+  unread: boolean;
+}
+
 export interface HistoryEntryView {
   id: string;
   icon: EventIcon;
@@ -181,6 +192,14 @@ export interface OrderView {
   summaryLabel: string;
   amountLabel: string;
   countLabel: string;
+  /** Уведомления покупателю: входящие события сценария и счётчик непрочитанных. */
+  notifications: {
+    items: NotificationView[];
+    unreadCount: number;
+    readAt: string | null;
+  };
+  /** Реквизиты плательщика нужны только к оплате — до неё блок скрыт. */
+  payerVisible: boolean;
   /** Самый длинный срок отгрузки среди подобранных позиций. */
   shippingEta: string | null;
   info: string;
@@ -397,6 +416,35 @@ function buildRoute(stageIndex: number): RouteStepView[] {
   });
 }
 
+/**
+ * Уведомления покупателю — входящие события: от системы, поставщика и склада.
+ * Собственные действия покупателя уведомлениями не считаются.
+ */
+function buildNotifications(
+  stageIndex: number,
+  readAt: string | null,
+): OrderView['notifications'] {
+  const items: NotificationView[] = SCENARIO_EVENTS.slice(0, stageIndex + 1)
+    .filter((event) => event.who !== 'Покупатель')
+    .map((event, index) => ({
+      id: `${event.at}-${index}`,
+      icon: event.icon,
+      iso: event.at,
+      when: formatWhen(event.at),
+      who: event.who,
+      title: event.title,
+      message: event.message,
+      unread: readAt === null || event.at > readAt,
+    }))
+    .reverse();
+
+  return {
+    items,
+    unreadCount: items.filter((item) => item.unread).length,
+    readAt,
+  };
+}
+
 function buildHistory(stageIndex: number): HistoryEntryView[] {
   const entries: ScenarioEvent[] = SCENARIO_EVENTS.slice(0, stageIndex + 1);
   if (stageIndex >= 3) entries.splice(3, 0, SCENARIO_REPLY);
@@ -418,7 +466,8 @@ export interface BuildOrderViewInput {
   record: OrderRecord;
   stage: Stage;
   createdAt: string;
-  events?: OrderEventRecord[];
+  /** Когда покупатель последний раз открывал уведомления. */
+  notificationsReadAt?: string | null;
 }
 
 /** Единственное место, где данные заявки превращаются в то, что видит покупатель. */
@@ -470,6 +519,10 @@ export function buildOrderView(input: BuildOrderViewInput): OrderView {
     summaryLabel: meta.summaryLabel,
     amountLabel: matchedCount > 0 ? formatMoney(totalKopecks) : 'В расчёте',
     countLabel,
+    notifications: buildNotifications(stageIndex, input.notificationsReadAt ?? null),
+    // Реквизиты плательщика показываем с этапа «Ожидает оплаты»: до оплаты
+    // они покупателю не нужны.
+    payerVisible: stageIndex >= 4,
     shippingEta: longestEta(record.items, matchedCount),
     info: STAGE_INFO[stageIndex] ?? '',
     action: { visible: stageIndex === 3, label: 'Подтвердить предложение' },

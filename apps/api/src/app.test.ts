@@ -122,8 +122,9 @@ describe('API кабинета покупателя', () => {
     });
     expect(foreign.statusCode).toBe(403);
 
+    // Неизвестный этап отсекает уже схема тела запроса.
     const unknown = await move('nope');
-    expect(unknown.statusCode).toBe(404);
+    expect(unknown.statusCode).toBe(400);
 
     const malformed = await app.inject({
       method: 'POST',
@@ -132,6 +133,48 @@ describe('API кабинета покупателя', () => {
       payload: {},
     });
     expect(malformed.statusCode).toBe(400);
+  });
+
+  it('ведёт счётчик уведомлений и обнуляет его после прочтения', async () => {
+    await move('matching');
+
+    const before = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
+    expect(before.notifications.unreadCount).toBe(2);
+    expect(before.notifications.items.map((item) => item.title)).toEqual([
+      'Подбираем товары',
+      'Заявка получена',
+    ]);
+
+    const read = await app.inject({ method: 'POST', url: '/api/orders/853933/notifications/read' });
+    expect(read.statusCode).toBe(200);
+    const after = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
+    expect(after.notifications.unreadCount).toBe(0);
+    expect(after.notifications.readAt).not.toBeNull();
+
+    // Переход на новый этап приносит новые уведомления.
+    await move('clarification');
+    const next = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
+    expect(next.notifications.unreadCount).toBe(3);
+  });
+
+  it('отдаёт документацию OpenAPI и Swagger UI', async () => {
+    const spec = await app.inject({ method: 'GET', url: '/api/openapi.json' });
+    expect(spec.statusCode).toBe(200);
+
+    const document = spec.json<{ openapi: string; paths: Record<string, unknown> }>();
+    expect(document.openapi).toBe('3.1.0');
+    expect(Object.keys(document.paths)).toEqual(
+      expect.arrayContaining([
+        '/api/orders/{number}',
+        '/api/orders/{number}/invoice.pdf',
+        '/api/orders/{number}/notifications/read',
+        '/api/orders/{number}/demo-state',
+      ]),
+    );
+
+    const ui = await app.inject({ method: 'GET', url: '/api/docs' });
+    expect(ui.statusCode).toBe(200);
+    expect(ui.body).toContain('Swagger UI');
   });
 
   it('сообщает о здоровье сервиса', async () => {

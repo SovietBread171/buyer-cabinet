@@ -9,7 +9,7 @@ import {
   type PaymentState,
   type ProcessingStage,
 } from '@buyer-cabinet/shared';
-import type { Db } from './db';
+import { withTransaction, type Db } from './db';
 import { DEMO_CANDIDATE, readMaterialsOrder } from './seed-data';
 
 export interface LoadedOrder {
@@ -73,15 +73,19 @@ const STAGE_ORDER: readonly ProcessingStage[] = [
 ];
 
 export function loadOrder(db: Db, number: string): LoadedOrder | null {
-  const row = db.prepare<[string], OrderRow>('SELECT * FROM orders WHERE number = ?').get(number);
+  const row = db.prepare('SELECT * FROM orders WHERE number = ?').get(number) as
+    | OrderRow
+    | undefined;
   if (!row) return null;
 
   const items = db
-    .prepare<[string], ItemRow>('SELECT * FROM order_items WHERE order_number = ? ORDER BY id')
-    .all(number);
+    .prepare('SELECT * FROM order_items WHERE order_number = ? ORDER BY id')
+    .all(number) as unknown as ItemRow[];
   const events = db
-    .prepare<[string], EventRow>('SELECT id, at, kind, title, description FROM order_events WHERE order_number = ? ORDER BY at, id')
-    .all(number);
+    .prepare(
+      'SELECT id, at, kind, title, description FROM order_events WHERE order_number = ? ORDER BY at, id',
+    )
+    .all(number) as unknown as EventRow[];
 
   const record: OrderRecord = {
     number: row.number,
@@ -162,7 +166,7 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
-  const tx = db.transaction(() => {
+  withTransaction(db, () => {
     insertOrder.run(
       record.number,
       record.currency,
@@ -215,7 +219,6 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
     }
   });
 
-  tx();
   applyPreset(db, record.number, DEFAULT_DEMO_PRESET, now);
 }
 
@@ -240,8 +243,8 @@ export function applyPreset(
   if (!order) throw new Error(`Заявка ${orderNumber} не найдена`);
 
   const items = db
-    .prepare<[string], ItemRow>('SELECT * FROM order_items WHERE order_number = ? ORDER BY id')
-    .all(orderNumber);
+    .prepare('SELECT * FROM order_items WHERE order_number = ? ORDER BY id')
+    .all(orderNumber) as unknown as ItemRow[];
 
   const updateItem = db.prepare(`
     UPDATE order_items SET status = ?, supplier_name = ?, supplier_sku = ?,
@@ -251,7 +254,7 @@ export function applyPreset(
 
   const pendingName = items[preset.matchedCount]?.client_name ?? null;
 
-  const tx = db.transaction(() => {
+  withTransaction(db, () => {
     items.forEach((item, index) => {
       const matched = index < preset.matchedCount;
       if (matched) {
@@ -281,8 +284,6 @@ export function applyPreset(
 
     replaceEvents(db, orderNumber, preset, order, pendingName, now);
   });
-
-  tx();
 
   return { ok: true, stage: preset.stage, payment: preset.payment };
 }

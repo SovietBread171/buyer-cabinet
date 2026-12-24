@@ -1,4 +1,5 @@
-# API кабинета покупателя (Fastify + SQLite + PDF-счёт).
+# API кабинета покупателя (Fastify + SQLite через встроенный node:sqlite + PDF-счёт).
+# Нативных зависимостей нет — компиляторы в образе не нужны.
 # Собирается из корня репозитория: docker build -f deploy/api.Dockerfile .
 
 FROM node:22-bookworm-slim AS base

@@ -3,17 +3,16 @@
  * вынесенный в угол блок демо-режима. Стили макета (style.css) не изменялись.
  */
 
-/* --- Уведомления в шапке -------------------------------------------------- */
+/* --- Уведомления ---------------------------------------------------------- */
 
+/* Счётчик — часть иконки: кружок в правом верхнем углу колокольчика. */
 #bell {
-  margin-left: auto;
-  gap: 6px;
-  min-height: 36px;
-  padding: 0 10px;
+  position: relative;
+  width: 44px;
+  height: 40px;
+  padding: 0;
   border-radius: 10px;
   color: #fff;
-  font-size: 14px;
-  font-weight: 600;
 }
 
 #bell:hover {
@@ -21,75 +20,128 @@
 }
 
 #bell svg {
-  width: 20px;
-  height: 20px;
+  width: 21px;
+  height: 21px;
 }
 
 #bellCount {
-  color: #7befcb;
-  font-size: 14px;
+  position: absolute;
+  top: 1px;
+  right: 1px;
+  display: grid;
+  place-items: center;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 9px;
+  background: #e5484d;
+  box-shadow: 0 0 0 2px #122b3d;
+  color: #fff;
+  font-size: 11px;
   font-weight: 700;
+  line-height: 1;
   font-variant-numeric: tabular-nums;
 }
 
-/* Мигает только когда есть непрочитанные. */
 @media (prefers-reduced-motion: no-preference) {
   #bellCount {
-    animation: bellBlink 1.5s ease-in-out infinite;
+    animation: bellPulse 1.6s ease-in-out infinite;
   }
 }
 
-@keyframes bellBlink {
+@keyframes bellPulse {
   0%,
   100% {
+    transform: scale(1);
     opacity: 1;
   }
   50% {
-    opacity: 0.3;
+    transform: scale(1.15);
+    opacity: 0.75;
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  #bellCount {
-    text-decoration: underline;
+/* Действия в шапке прижаты к правому краю и не сдвигаются при скролле. */
+.headActions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-left: auto;
+  /* В макете контекст заявки имеет order:1 — действия идут после него. */
+  order: 2;
+}
+
+header .wrap.line {
+  justify-content: flex-start;
+}
+
+#mini {
+  margin-left: 18px;
+  margin-right: 0;
+}
+
+/*
+ * На узком экране контекст заявки не должен раздвигать шапку.
+ * Селектор повторяет макетный (`header.compact #mini`), иначе его `flex:1`
+ * перебивает правило по специфичности.
+ */
+@media (max-width: 940px) {
+  header.compact #mini {
+    display: block;
+    order: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+    margin-left: 10px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-size: 12px;
+  }
+
+  .headActions,
+  #bell {
+    flex: none;
   }
 }
 
-/* --- Реквизиты плательщика ------------------------------------------------ */
-
-#org {
-  margin-left: 0;
-}
-
-#org[hidden] {
-  display: none;
-}
+/* --- Реквизиты для оплаты ------------------------------------------------- */
 
 #payer {
   border-top: 1px solid var(--rule);
   margin-top: 20px;
-  padding-top: 18px;
+  padding-top: 16px;
   font-size: 14px;
 }
 
-#payer .line {
-  justify-content: flex-start;
+#payer small {
+  margin: 0 0 6px;
+  color: var(--dim);
+  font-size: 12px;
+  letter-spacing: 0.2px;
+  text-transform: uppercase;
 }
 
 #payer b {
-  display: block;
+  font-size: 14px;
 }
 
 #payer dl {
-  margin: 12px 0 0;
-  gap: 8px 12px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  margin: 10px 0 0;
+  gap: 6px;
   font-size: 13px;
 }
 
-#payer .filetype {
-  border-color: #cfe0e8;
-  background: #eef3f6;
-  color: #2d5b6e;
+#payer dl div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+}
+
+#payer dd {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
 }
 
 /* --- Демо-режим: свёрнутый блок в правом нижнем углу ---------------------- */
@@ -183,6 +235,59 @@
 
 #demoPanel .choice:hover {
   background: #f2f7f8;
+}
+
+/* --- Телефон: контент во всю ширину, без боковых полей -------------------- */
+
+@media (max-width: 700px) {
+  .wrap {
+    width: 100%;
+  }
+
+  header .wrap.line,
+  .intro,
+  footer.wrap,
+  #home h1,
+  #home a {
+    padding-inline: 14px;
+  }
+
+  .panel,
+  #home a {
+    border-radius: 0;
+    border-inline: 0;
+  }
+
+  .delivery {
+    padding-inline: 14px;
+  }
+}
+
+/* --- Телефон: маршрут — лента, будущие этапы скрыты ----------------------- */
+
+@media (max-width: 840px) {
+  #steps {
+    overflow-x: auto;
+    scrollbar-width: none;
+    -ms-overflow-style: none;
+    scroll-snap-type: x proximity;
+    padding-inline: 2px;
+  }
+
+  #steps::-webkit-scrollbar {
+    display: none;
+  }
+
+  /* Вся история остаётся, текущий этап — в кадре; будущие не занимают место. */
+  #steps li.future {
+    display: none;
+  }
+
+  #steps li {
+    flex: 0 0 auto;
+    width: 84px;
+    scroll-snap-align: center;
+  }
 }
 
 @media (max-width: 940px) {

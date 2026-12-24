@@ -40,7 +40,7 @@ export interface StageMeta {
   /** Сколько позиций подобрано на этом этапе. */
   matchedCount: number;
   /** Подпись раздела «Итог» в сводке. */
-  summaryLabel: 'Итого' | 'За 9 позиций' | 'Оплачено';
+  summaryLabel: 'Итого' | 'За 9 позиций' | 'К оплате' | 'Оплачено';
   /** Тип документа в блоке счёта. */
   invoiceKind: 'Предварительный' | 'Окончательный' | 'Оплачен';
 }
@@ -50,7 +50,7 @@ const STAGE_LIST: readonly StageMeta[] = [
   { index: 1, title: 'Подбираем товары', payment: 'provisional', matchedCount: 9, summaryLabel: 'За 9 позиций', invoiceKind: 'Предварительный' },
   { index: 2, title: 'Нужно уточнение', payment: 'provisional', matchedCount: 9, summaryLabel: 'За 9 позиций', invoiceKind: 'Предварительный' },
   { index: 3, title: 'Предложение готово', payment: 'provisional', matchedCount: 10, summaryLabel: 'Итого', invoiceKind: 'Предварительный' },
-  { index: 4, title: 'Ожидает оплаты', payment: 'awaiting_payment', matchedCount: 10, summaryLabel: 'Итого', invoiceKind: 'Окончательный' },
+  { index: 4, title: 'Ожидает оплаты', payment: 'awaiting_payment', matchedCount: 10, summaryLabel: 'К оплате', invoiceKind: 'Окончательный' },
   { index: 5, title: 'Заказ собирают', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
   { index: 6, title: 'Первая поставка в пути', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
   { index: 7, title: 'Первая поставка получена', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },

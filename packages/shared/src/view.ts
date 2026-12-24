@@ -203,7 +203,7 @@ export interface OrderView {
   /** Самый длинный срок отгрузки среди подобранных позиций. */
   shippingEta: string | null;
   info: string;
-  action: { visible: boolean; label: string };
+  action: { visible: boolean; label: string; targetStage: Stage | null };
   notice: { visible: boolean; title: string; text: string; itemId: number } | null;
   invoice: {
     number: string;
@@ -525,7 +525,12 @@ export function buildOrderView(input: BuildOrderViewInput): OrderView {
     payerVisible: stageIndex >= 4,
     shippingEta: longestEta(record.items, matchedCount),
     info: STAGE_INFO[stageIndex] ?? '',
-    action: { visible: stageIndex === 3, label: 'Подтвердить предложение' },
+    action:
+      stageIndex === 3
+        ? { visible: true, label: 'Подтвердить предложение', targetStage: 'awaiting_payment' as Stage }
+        : stageIndex === 4
+          ? { visible: true, label: 'Оплатить счёт', targetStage: 'assembly' as Stage }
+          : { visible: false, label: '', targetStage: null },
     notice:
       stageIndex === 2
         ? {

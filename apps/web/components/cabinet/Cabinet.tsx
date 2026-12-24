@@ -1,11 +1,13 @@
 'use client';
 
 import {
+  STAGES,
   formatMoney,
   type BatchView,
   type ItemView,
   type OrderView,
   type RouteStepView,
+  type Stage,
 } from '@buyer-cabinet/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { applyStage, invoiceUrl, markNotificationsRead, stageByIndex } from '@/lib/client-api';
@@ -49,6 +51,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   const [error, setError] = useState<string | null>(null);
 
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const stepsRef = useRef<HTMLOListElement>(null);
   const summaryRef = useRef<HTMLElement>(null);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const searchRef = useRef<HTMLInputElement>(null);
@@ -73,6 +76,14 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       setError(cause instanceof Error ? cause.message : 'Не удалось сменить этап');
     }
   }, []);
+
+  const advanceTo = useCallback(
+    async (stage: Stage) => {
+      await advance(STAGES.indexOf(stage));
+    },
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [goToStage],
+  );
 
   const advance = useCallback(
     async (index: number) => {
@@ -173,11 +184,13 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     previousView.current = route.name;
   }, [route]);
 
+  // Счётчик непрочитанных — в заголовке вкладки, как на почтовых сервисах.
   useEffect(() => {
-    if (route.name === 'home') document.title = 'Мои заявки';
+    const prefix = view.notifications.unreadCount > 0 ? `(${view.notifications.unreadCount}) ` : '';
+    if (route.name === 'home') document.title = `${prefix}Мои заявки`;
     else if (route.name === 'product' && route.item !== null) {
-      document.title = `${view.items[route.item]?.page.heading ?? ''} · Заявка 853933`;
-    } else document.title = `Заявка № ${view.number} · Кабинет покупателя`;
+      document.title = `${prefix}${view.items[route.item]?.page.heading ?? ''} · Заявка 853933`;
+    } else document.title = `${prefix}Заявка № ${view.number} · Кабинет покупателя`;
   }, [route, view]);
 
   const measure = useCallback(() => {
@@ -205,6 +218,17 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       window.removeEventListener('resize', onScroll);
     };
   }, [measure]);
+
+  // На телефоне маршрут — горизонтальная лента: держим текущий этап в кадре.
+  useEffect(() => {
+    const list = stepsRef.current;
+    if (!list) return;
+    const current = list.querySelector<HTMLElement>('li.present');
+    if (!current || list.scrollWidth <= list.clientWidth) return;
+    const box = current.getBoundingClientRect();
+    const listBox = list.getBoundingClientRect();
+    list.scrollLeft += box.left - listBox.left - (list.clientWidth - box.width) / 2;
+  }, [view.stage, view.stageIndex, route.name]);
 
   // --- Поиск по позициям -----------------------------------------------------
 
@@ -268,17 +292,15 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   }, [dialog]);
 
   const dialogTitle =
-    dialog === 'payer'
-      ? 'Реквизиты плательщика'
-      : dialog === 'notifications'
-        ? 'Уведомления'
+    dialog === 'notifications'
+      ? 'Уведомления'
       : dialog === 'confirm'
-        ? 'Подтвердить предложение?'
+        ? view.stageIndex === 4
+          ? 'Оплатить счёт?'
+          : 'Подтвердить предложение?'
         : dialog === 'invoice'
           ? `Счёт № ${view.invoice.number}`
-          : dialog === 'scenarios'
-            ? 'Демосценарий'
-            : '';
+          : '';
 
   const subscription = view.items.filter((item) => item.matched);
 
@@ -291,29 +313,19 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
             Мои заявки
           </a>
 
-          <button
-            id="bell"
-            aria-label={`Уведомления${unread ? `, непрочитанных: ${unread}` : ''}`}
-            onClick={() => setDialog('notifications')}
-          >
-            <Icon name="bell" />
-            {unread > 0 ? <span id="bellCount">({unread})</span> : null}
-          </button>
-
-          {view.payerVisible ? (
-            <button
-              id="org"
-              title="Реквизиты плательщика"
-              aria-label="Реквизиты плательщика"
-              onClick={() => setDialog('payer')}
-            >
-              <Icon name="building" />
-              Реквизиты
-            </button>
-          ) : null}
-
           <div id="mini" hidden={!(compact && route.name === 'order')}>
             № {view.number} · {view.badge}
+          </div>
+
+          <div className="headActions">
+            <button
+              id="bell"
+              aria-label={`Уведомления${unread ? `, непрочитанных: ${unread}` : ''}`}
+              onClick={() => setDialog('notifications')}
+            >
+              <Icon name="bell" />
+              {unread > 0 ? <span id="bellCount">{unread}</span> : null}
+            </button>
           </div>
         </div>
       </header>
@@ -365,7 +377,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                 История <Icon name="right" />
               </button>
             </div>
-            <ol id="steps">
+            <ol id="steps" ref={stepsRef}>
               {view.route.map((step) => (
                 <Step key={step.id} step={step} />
               ))}
@@ -535,24 +547,25 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
 
                 {view.payerVisible ? (
                   <div id="payer">
-                    <div className="line">
-                      <span className="filetype">
-                        <Icon name="building" />
-                      </span>
-                      <div>
-                        <b>Плательщик</b>
-                        <small>{view.payer.name}</small>
-                      </div>
-                    </div>
+                    <small>Реквизиты для оплаты</small>
+                    <b>{view.payer.name}</b>
                     <dl>
-                      <dt>ИНН</dt>
-                      <dd>{view.payer.inn}</dd>
-                      <dt>КПП</dt>
-                      <dd>{view.payer.kpp}</dd>
-                      <dt>Адрес</dt>
-                      <dd>{view.payer.address}</dd>
-                      <dt>Почта</dt>
-                      <dd>{view.payer.email}</dd>
+                      <div>
+                        <dt>ИНН</dt>
+                        <dd>{view.payer.inn}</dd>
+                      </div>
+                      <div>
+                        <dt>КПП</dt>
+                        <dd>{view.payer.kpp}</dd>
+                      </div>
+                      <div>
+                        <dt>Адрес</dt>
+                        <dd>{view.payer.address}</dd>
+                      </div>
+                      <div>
+                        <dt>Почта</dt>
+                        <dd>{view.payer.email}</dd>
+                      </div>
                     </dl>
                   </div>
                 ) : null}
@@ -622,9 +635,12 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
           </button>
         </div>
         <div id="body">
-          {dialog === 'payer' ? <PayerDialog view={view} /> : null}
-          {dialog === 'confirm' ? (
-            <ConfirmDialog view={view} onCancel={() => setDialog(null)} onConfirm={() => void advance(4)} />
+          {dialog === 'confirm' && view.action.targetStage ? (
+            <ConfirmDialog
+              view={view}
+              onCancel={() => setDialog(null)}
+              onConfirm={() => void advanceTo(view.action.targetStage as Stage)}
+            />
           ) : null}
           {dialog === 'invoice' ? (
             <InvoiceDialog
@@ -744,6 +760,7 @@ function ProductPage({
   onAgree: (stage: number) => Promise<void>;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
+  const stepsRef = useRef<HTMLOListElement>(null);
   const item = index === null ? null : view.items[index];
 
   useEffect(() => {
@@ -833,24 +850,6 @@ function ProductPage({
   );
 }
 
-function PayerDialog({ view }: { view: OrderView }) {
-  return (
-    <>
-      <b>{view.payer.name}</b>
-      <dl>
-        <dt>ИНН</dt>
-        <dd>{view.payer.inn}</dd>
-        <dt>КПП</dt>
-        <dd>{view.payer.kpp}</dd>
-        <dt>Адрес</dt>
-        <dd>{view.payer.address}</dd>
-        <dt>Почта</dt>
-        <dd>{view.payer.email}</dd>
-      </dl>
-    </>
-  );
-}
-
 function ConfirmDialog({
   view,
   onCancel,
@@ -860,6 +859,31 @@ function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
+  const paying = view.stageIndex === 4;
+
+  if (paying) {
+    return (
+      <>
+        <p>
+          Счёт № {view.invoice.number} на {formatMoney(view.totalKopecks)}. Оплата откроет сборку и
+          отгрузку: первая поставка {view.batches[0]?.day}, вторая — {view.batches[1]?.dayLong}.
+        </p>
+        <p>
+          Это прототип: деньги не списываются, оплата только переводит заявку на этап «Заказ
+          собирают».
+        </p>
+        <div className="actions">
+          <button id="cancel" onClick={onCancel}>
+            Отмена
+          </button>
+          <button id="yes" className="primary" onClick={onConfirm}>
+            Оплатить
+          </button>
+        </div>
+      </>
+    );
+  }
+
   return (
     <>
       <p>

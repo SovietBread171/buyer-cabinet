@@ -48,9 +48,12 @@ test.describe('карточка заявки', () => {
     await expect(page.locator('#org')).toHaveCount(0);
   });
 
-  test('счётчик уведомлений мигает и обнуляется после прочтения', async ({ page }) => {
+  test('счётчик уведомлений на иконке и в заголовке вкладки, обнуляется после прочтения', async ({ page }) => {
     // На этапе подбора входящих уведомлений два: заявка получена и подбор начат.
-    await expect(page.locator('#bellCount')).toHaveText('(2)');
+    await expect(page.locator('#bellCount')).toHaveText('2');
+    await expect(page).toHaveTitle(/^\(2\) Заявка № 853933/);
+    // На самой странице счётчик не дублируется.
+    await expect(page.locator('.notifyCount')).toHaveCount(0);
 
     await page.click('#bell');
     await expect(page.locator('#dialogTitle')).toHaveText('Уведомления');
@@ -61,10 +64,26 @@ test.describe('карточка заявки', () => {
 
     await page.click('#close');
     await expect(page.locator('#bellCount')).toHaveCount(0);
+    await expect(page).toHaveTitle(/^Заявка № 853933/);
 
     // Новый этап — новые уведомления.
     await setStage(page, 'clarification');
-    await expect(page.locator('#bellCount')).toHaveText('(3)');
+    await expect(page.locator('#bellCount')).toHaveText('3');
+    await expect(page).toHaveTitle(/^\(3\) Заявка № 853933/);
+  });
+
+  test('шапка не сдвигается при прокрутке', async ({ page }) => {
+    await expect(page.locator('#steps')).toBeVisible();
+    // Ждём гидратацию: обработчик прокрутки вешается уже на клиенте.
+    await page.waitForTimeout(500);
+    const bellBefore = await page.locator('#bell').boundingBox();
+
+    await page.evaluate(() => window.scrollTo(0, 400));
+    // В компактном режиме появляется контекст заявки.
+    await expect(page.locator('#mini')).toBeVisible();
+
+    const bellAfter = await page.locator('#bell').boundingBox();
+    expect(Math.abs(bellAfter!.x - bellBefore!.x)).toBeLessThan(1);
   });
 
   test('неподобранная позиция не выглядит бесплатной или ошибочной', async ({ page }) => {
@@ -180,19 +199,28 @@ test.describe('состояния маршрута', () => {
     await expect(page.locator('#steps li')).toHaveCount(8);
   });
 
-  test('ожидает оплаты: появляются реквизиты плательщика', async ({ page }) => {
+  test('ожидает оплаты: видно, что нужна оплата, и реквизиты для неё', async ({ page }) => {
     await setStage(page, 'awaiting_payment');
 
     await expect(page.locator('#badge')).toHaveText('Ожидает оплаты');
-    await expect(page.locator('#payer')).toBeVisible();
-    const payer = normalize(await page.locator('#payer').innerText());
-    expect(payer).toContain('ООО Учебный покупатель');
+    // Сводка читается как требование оплаты, а не как «Итого».
+    await expect(page.locator('#label')).toHaveText('К оплате');
+    await expect(page.locator('#action')).toBeVisible();
+    await expect(page.locator('#action')).toHaveText('Оплатить счёт');
+    // Кнопки реквизитов в шапке нет — они уже в блоке оплаты.
+    await expect(page.locator('#org')).toHaveCount(0);
+
+    const payer = normalize(await page.locator('#payer').innerText()).toLowerCase();
+    expect(payer).toContain('реквизиты для оплаты');
+    expect(payer).toContain('ооо учебный покупатель');
     expect(payer).toContain('0000000000');
     expect(payer).toContain('buyer@example.com');
 
-    await page.click('#org');
-    await expect(page.locator('#dialogTitle')).toHaveText('Реквизиты плательщика');
-    await page.click('#close');
+    // Оплата переводит заявку на сборку.
+    await page.click('#action');
+    await expect(page.locator('#dialogTitle')).toHaveText('Оплатить счёт?');
+    await page.click('#yes');
+    await expect(page.locator('#badge')).toHaveText('Заказ собирают');
   });
 
   test('оплачено: первая поставка на сборке, счёт окончательный', async ({ page }) => {
@@ -286,5 +314,23 @@ test.describe('мобильная вёрстка', () => {
     await expect(page.locator('#jump')).toBeVisible();
     await page.click('#jump');
     await expect(page.locator('#amount')).toBeInViewport();
+  });
+
+  test('мобильная вёрстка: контент во всю ширину, текущий этап маршрута в кадре', async ({ page }) => {
+    const viewport = await page.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+
+    // Боковых полей у карточек нет.
+    const goods = await page.locator('.goods').boundingBox();
+    expect(goods!.x).toBeLessThan(2);
+    expect(viewport.width - (goods!.x + goods!.width)).toBeLessThan(2);
+
+    // Маршрут: история на месте, текущий этап виден, будущие этапы скрыты.
+    const list = page.locator('#steps');
+    const box = (await list.boundingBox())!;
+    const present = (await page.locator('#steps li.present').boundingBox())!;
+    expect(present.x).toBeGreaterThanOrEqual(box.x - 1);
+    expect(present.x + present.width).toBeLessThanOrEqual(box.x + box.width + 1);
+    await expect(page.locator('#steps li.future:visible')).toHaveCount(0);
+    expect(await page.locator('#steps li.passed').count()).toBeGreaterThan(0);
   });
 });

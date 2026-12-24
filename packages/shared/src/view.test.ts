@@ -187,7 +187,13 @@ describe('оплата и поставки', () => {
     expect(view.invoice.kind).toBe('Окончательный');
     expect(view.invoice.version).toBe(3);
     expect(view.payment.state).toBe('awaiting_payment');
-    expect(view.summaryLabel).toBe('Итого');
+    // На этом этапе сводка читается как требование оплаты, а не как «Итого».
+    expect(view.summaryLabel).toBe('К оплате');
+    expect(view.action).toEqual({
+      visible: true,
+      label: 'Оплатить счёт',
+      targetStage: 'assembly',
+    });
   });
 
   it('«Заказ собирают»: оплачено, первая поставка на сборке', () => {

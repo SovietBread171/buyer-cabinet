@@ -13,8 +13,9 @@ export function ApiUnavailable({ details }: { details?: string }) {
           Не удалось загрузить заявку
         </h1>
         <p className="mt-2 text-[14px] leading-snug text-ink-soft">
-          Страница берёт данные из API кабинета. Сейчас он не отвечает — проверьте, что сервис
-          запущен, и обновите страницу.
+          Страница берёт данные из API кабинета. Сейчас он не отвечает. Если вы только что запустили
+          <code className="mx-1 font-mono text-[13px] text-ink-soft">pnpm dev</code> — подождите пару
+          секунд и обновите страницу; если нет — проверьте, что API запущен.
         </p>
         <dl className="mt-4 space-y-1.5 rounded-[10px] bg-[#f7f8fa] px-3.5 py-3 text-[12.5px] text-muted">
           <div className="flex justify-between gap-3">

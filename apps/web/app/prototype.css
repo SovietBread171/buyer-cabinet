@@ -192,7 +192,8 @@ header .wrap.line {
   min-height: 41px;
   margin-top: 12px;
   border-radius: 10px;
-  background: linear-gradient(#fff, #f6f9fb);
+  background-color: #f6f9fb;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.9), rgba(255, 255, 255, 0));
   box-shadow: 0 1px 3px #12304612, inset 0 0 0 1px #cedbe3;
   color: var(--ink);
   font-size: 14px;
@@ -200,7 +201,7 @@ header .wrap.line {
 }
 
 #paid:hover {
-  background: #ebf2f6;
+  background-color: #e9f0f5;
   box-shadow: inset 0 0 0 1px #a3bac9;
 }
 
@@ -290,14 +291,20 @@ header .wrap.line {
   min-height: 38px;
   margin-bottom: 8px;
   border-radius: 9px;
-  background: linear-gradient(#087d71, #00675f);
+  /*
+   * Заливка = цвет + полупрозрачный градиент. Краткая запись `background`
+   * на ховере сбрасывала градиент, и кнопка на миг становилась плоской —
+   * это и выглядело как «фриз». Теперь ховер меняет только цвет.
+   */
+  background-color: #0a7a6e;
+  background-image: linear-gradient(rgba(255, 255, 255, 0.1), rgba(0, 0, 0, 0.1));
   color: #fff;
   font-size: 13px;
   font-weight: 600;
 }
 
 #demoPanel #play:hover {
-  background: #005a54;
+  background-color: #036056;
 }
 
 #demoPanel .choice {
@@ -382,4 +389,17 @@ header .wrap.line {
 
 #body li.unread p {
   color: var(--ink);
+}
+
+/*
+ * В стилях макета у кнопок тоже краткая запись `background` на ховере:
+ * при наведении градиент исчезал, и кнопка на мгновение светлела.
+ * Повторяем градиент, чуть более тёмный — без мигания.
+ */
+button.primary:hover {
+  background: linear-gradient(#0a6f66, #00574f);
+}
+
+.actions > *:hover {
+  background: linear-gradient(#f2f7fa, #e8f0f5);
 }

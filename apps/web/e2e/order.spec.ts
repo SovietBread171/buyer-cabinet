@@ -278,6 +278,15 @@ test.describe('состояния маршрута', () => {
 
     await page.click('#demoToggle');
     await expect(page.locator('#demoPanel')).toBeVisible();
+
+    // Наведение не должно сбрасывать градиент кнопки: иначе она мигает.
+    const playBackground = async () =>
+      page.locator('#play').evaluate((el) => getComputedStyle(el).backgroundImage);
+    expect(await playBackground()).not.toBe('none');
+    await page.hover('#play');
+    await page.waitForTimeout(300);
+    expect(await playBackground()).not.toBe('none');
+
     await page.locator('.choice[data-state="3"]').click();
 
     await expect(page.locator('#badge')).toHaveText('Предложение готово');

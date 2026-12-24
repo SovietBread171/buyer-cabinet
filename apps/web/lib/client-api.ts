@@ -53,3 +53,24 @@ export async function markNotificationsRead(): Promise<OrderView> {
   const payload = (await response.json()) as { order: OrderView };
   return payload.order;
 }
+
+/** Покупатель нажал «Я оплатил счёт»: платёж ещё нужно сверить. */
+export async function confirmPayment(): Promise<OrderView> {
+  const response = await fetch(`${PUBLIC_API_URL}/api/orders/${ORDER_NUMBER}/payment-confirmed`, {
+    method: 'POST',
+  });
+
+  if (!response.ok) {
+    let message = `Не удалось подтвердить оплату (код ${response.status})`;
+    try {
+      const payload = (await response.json()) as { message?: string };
+      if (payload.message) message = payload.message;
+    } catch {
+      // тело ответа не JSON — оставляем сообщение по умолчанию
+    }
+    throw new Error(message);
+  }
+
+  const payload = (await response.json()) as { order: OrderView };
+  return payload.order;
+}

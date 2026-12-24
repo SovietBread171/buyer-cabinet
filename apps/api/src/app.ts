@@ -12,7 +12,13 @@ import { config } from './config';
 import { openDb, type Db } from './db';
 import { renderInvoicePdf } from './invoice';
 import { errorSchema, orderParams, orderViewSchema } from './openapi';
-import { applyStage, loadOrder, markNotificationsRead, seedOrder } from './store';
+import {
+  applyStage,
+  loadOrder,
+  markNotificationsRead,
+  markPaymentConfirmed,
+  seedOrder,
+} from './store';
 
 const ORDER_NUMBER_PATTERN = /^\d{4,12}$/;
 
@@ -45,6 +51,7 @@ function buildView(db: Db, number: string): OrderView | null {
     stage: loaded.stage,
     createdAt: loaded.createdAt,
     notificationsReadAt: loaded.notificationsReadAt,
+    paymentConfirmedAt: loaded.paymentConfirmedAt,
   });
 }
 
@@ -268,6 +275,56 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
       return reply
         .header('Cache-Control', 'no-store')
         .send({ notifications: updated?.notifications ?? null, order: updated });
+    },
+  );
+
+  /** Покупатель нажал «Я оплатил счёт»: платёж ещё нужно сверить. */
+  app.post<{ Params: { number: string } }>(
+    '/api/orders/:number/payment-confirmed',
+    {
+      schema: {
+        tags: ['order'],
+        summary: 'Покупатель подтвердил оплату счёта',
+        description:
+          'Оплата идёт вне сервиса: покупатель платит по реквизитам в своём банке и подтверждает ' +
+          'это кнопкой. Этап не меняется — компания сверяет поступление. В демо-режиме отметка ' +
+          'сбрасывается при переходе на другой этап.',
+        params: orderParams,
+        response: {
+          200: {
+            description: 'Заявка с отметкой о подтверждении оплаты',
+            type: 'object',
+            additionalProperties: true,
+            properties: { order: { ...orderViewSchema, description: 'Представление заявки' } },
+          },
+          400: { description: 'Некорректный номер заявки', ...errorSchema },
+          404: { description: 'Заявка не найдена', ...errorSchema },
+          409: {
+            description: 'На этом этапе оплата ещё не запрошена',
+            ...errorSchema,
+          },
+        },
+      },
+    },
+    async (request, reply) => {
+      const { number } = request.params;
+      if (!ORDER_NUMBER_PATTERN.test(number)) {
+        return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
+      }
+      const view = buildView(db, number);
+      if (!view) {
+        return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
+      }
+      if (view.stageIndex !== 4) {
+        return reply.code(409).send({
+          error: 'payment_not_expected',
+          message: 'Подтвердить оплату можно только на этапе «Ожидает оплаты»',
+        });
+      }
+
+      markPaymentConfirmed(db, number);
+      const updated = buildView(db, number);
+      return reply.header('Cache-Control', 'no-store').send({ order: updated });
     },
   );
 

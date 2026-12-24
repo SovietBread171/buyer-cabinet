@@ -28,9 +28,9 @@ const LAYOUT = {
   warningBox: { top: 98, height: 33 },
   warningBaseline: 117,
   warningTextLeft: 52.1378,
-  party: { firstBaseline: 155, leading: 13 },
-  tableHeader: { top: 225, height: 29, baseline: 242 },
-  rows: { firstBaseline: 270, height: 27, lineLeading: 11, separatorOffset: 11 },
+  party: { firstBaseline: 155, leading: 13, gapAfter: 18 },
+  tableHeader: { height: 29, baselineOffset: 17, rowsOffset: 45 },
+  rows: { height: 27, lineLeading: 11, separatorOffset: 11 },
   totalGap: 32,
   noteGap: 14,
   pendingGap: 24,
@@ -164,13 +164,13 @@ function drawRule(doc: PDFKit.PDFDocument, y: number): void {
 }
 
 /** Шапка таблицы: полоса-подложка и названия колонок. */
-function drawTableHeader(doc: PDFKit.PDFDocument): void {
+function drawTableHeader(doc: PDFKit.PDFDocument, headerTop: number): void {
   doc
-    .rect(LAYOUT.tableLeft, LAYOUT.tableHeader.top, LAYOUT.tableWidth, LAYOUT.tableHeader.height)
+    .rect(LAYOUT.tableLeft, headerTop, LAYOUT.tableWidth, LAYOUT.tableHeader.height)
     .fillColor(COLORS.headerFill)
     .fill();
 
-  const baseline = LAYOUT.tableHeader.baseline;
+  const baseline = headerTop + LAYOUT.tableHeader.baselineOffset;
   const headers: Array<[string, number]> = [
     ['№', COLUMNS.index],
     ['Товар поставщика', COLUMNS.name],
@@ -246,12 +246,15 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
     });
 
     // --- Стороны и реквизиты ---
+    const recipient = view.payment.recipient;
     const partyLines = [
       'Поставщик: ООО Учебный поставщик (вымышленная организация).',
       `Плательщик: ${view.payer.name}`,
       `Тестовые ИНН ${view.payer.inn} / КПП ${view.payer.kpp}`,
       `${view.payer.address} / ${view.payer.email}`,
-      'Банковские реквизиты не указаны: документ учебный.',
+      `Получатель платежа: ${recipient.name}, ИНН ${recipient.inn}, КПП ${recipient.kpp}`,
+      `Р/с ${recipient.account} в ${recipient.bank}, БИК ${recipient.bik}`,
+      `Назначение платежа: ${view.payment.purpose}. Реквизиты учебные.`,
     ];
     partyLines.forEach((line, index) => {
       drawText(doc, line, {
@@ -264,11 +267,16 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
     });
 
     // --- Таблица позиций ---
-    drawTableHeader(doc);
-    let separatorY: number = LAYOUT.tableHeader.top + LAYOUT.tableHeader.height;
+    // Смещается вслед за блоком реквизитов: строк может быть больше или меньше.
+    const headerTop =
+      LAYOUT.party.firstBaseline + (partyLines.length - 1) * LAYOUT.party.leading + LAYOUT.party.gapAfter;
+    const firstRowBaseline = headerTop + LAYOUT.tableHeader.rowsOffset;
+
+    drawTableHeader(doc, headerTop);
+    let separatorY: number = headerTop + LAYOUT.tableHeader.height;
     drawRule(doc, separatorY);
 
-    let rowBaseline: number = LAYOUT.rows.firstBaseline;
+    let rowBaseline: number = firstRowBaseline;
     const matched = view.items.filter((item) => item.matched);
     const pending = view.items.filter((item) => !item.matched);
 
@@ -280,10 +288,10 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       const lastBaseline = rowBaseline + (nameLines.length - 1) * LAYOUT.rows.lineLeading;
       if (lastBaseline + LAYOUT.rows.separatorOffset > PAGE.height - 200) {
         doc.addPage();
-        drawTableHeader(doc);
-        separatorY = LAYOUT.tableHeader.top + LAYOUT.tableHeader.height;
+        drawTableHeader(doc, headerTop);
+        separatorY = headerTop + LAYOUT.tableHeader.height;
         drawRule(doc, separatorY);
-        rowBaseline = LAYOUT.rows.firstBaseline;
+        rowBaseline = firstRowBaseline;
       }
 
       nameLines.forEach((line, lineIndex) => {

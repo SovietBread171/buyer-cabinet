@@ -44,7 +44,7 @@ test.describe('карточка заявки', () => {
     expect(text).toContain('Подобрано 9 из 10');
 
     // Реквизиты до оплаты не показываются: они нужны только к оплате.
-    await expect(page.locator('#payer')).toHaveCount(0);
+    await expect(page.locator('#payInfo')).toHaveCount(0);
     await expect(page.locator('#org')).toHaveCount(0);
   });
 
@@ -199,28 +199,36 @@ test.describe('состояния маршрута', () => {
     await expect(page.locator('#steps li')).toHaveCount(8);
   });
 
-  test('ожидает оплаты: видно, что нужна оплата, и реквизиты для неё', async ({ page }) => {
+  test('ожидает оплаты: инструкция по оплате и подтверждение', async ({ page }) => {
     await setStage(page, 'awaiting_payment');
 
     await expect(page.locator('#badge')).toHaveText('Ожидает оплаты');
     // Сводка читается как требование оплаты, а не как «Итого».
     await expect(page.locator('#label')).toHaveText('К оплате');
-    await expect(page.locator('#action')).toBeVisible();
-    await expect(page.locator('#action')).toHaveText('Оплатить счёт');
-    // Кнопки реквизитов в шапке нет — они уже в блоке оплаты.
+    // Кнопки «оплатить» в один клик нет: оплата идёт в банке по реквизитам.
+    await expect(page.locator('#action')).toBeHidden();
     await expect(page.locator('#org')).toHaveCount(0);
 
-    const payer = normalize(await page.locator('#payer').innerText()).toLowerCase();
-    expect(payer).toContain('реквизиты для оплаты');
-    expect(payer).toContain('ооо учебный покупатель');
-    expect(payer).toContain('0000000000');
-    expect(payer).toContain('buyer@example.com');
+    const pay = normalize(await page.locator('#payInfo').innerText()).toLowerCase();
+    expect(pay).toContain('как оплатить');
+    expect(pay).toContain('оплатите до 25 декабря 2026');
+    // Реквизиты получателя платежа, а не только данные покупателя.
+    expect(pay).toContain('ооо «учебный поставщик»');
+    expect(pay).toContain('0000000001');
+    expect(pay).toContain('40702810000000000001');
+    expect(pay).toContain('бик');
+    expect(pay).toContain('назначение');
+    expect(pay).toContain('оплата счёта № demo-853933');
+    expect(pay).toContain('плательщик: ооо учебный покупатель');
 
-    // Оплата переводит заявку на сборку.
-    await page.click('#action');
-    await expect(page.locator('#dialogTitle')).toHaveText('Оплатить счёт?');
-    await page.click('#yes');
-    await expect(page.locator('#badge')).toHaveText('Заказ собирают');
+    // Скачать счёт можно, но это не обязательный шаг.
+    await expect(page.locator('#download')).toBeVisible();
+
+    // Подтверждение оплаты меняет кнопку на статус, этап остаётся прежним.
+    await page.click('#paid');
+    await expect(page.locator('.paidConfirmed')).toContainText('Вы подтвердили оплату');
+    await expect(page.locator('#paid')).toHaveCount(0);
+    await expect(page.locator('#badge')).toHaveText('Ожидает оплаты');
   });
 
   test('оплачено: первая поставка на сборке, счёт окончательный', async ({ page }) => {
@@ -231,8 +239,8 @@ test.describe('состояния маршрута', () => {
     const text = await bodyText(page);
     expect(text).toContain('10 позиций · 106 шт.');
     expect(text).toContain('На сборке');
-    // Реквизиты остаются доступны и после оплаты.
-    await expect(page.locator('#payer')).toBeVisible();
+    // Инструкция по оплате и реквизиты показываются только на этапе оплаты.
+    await expect(page.locator('#payInfo')).toHaveCount(0);
   });
 
   test('доставлено: все этапы пройдены, появляется вторая сборка', async ({ page }) => {

@@ -10,7 +10,13 @@ import {
   type Stage,
 } from '@buyer-cabinet/shared';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { applyStage, invoiceUrl, markNotificationsRead, stageByIndex } from '@/lib/client-api';
+import {
+  applyStage,
+  confirmPayment,
+  invoiceUrl,
+  markNotificationsRead,
+  stageByIndex,
+} from '@/lib/client-api';
 import { Icon, Logo, type IconName } from './Icon';
 
 type ViewName = 'home' | 'order' | 'product';
@@ -74,6 +80,15 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       setView(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось сменить этап');
+    }
+  }, []);
+
+  const confirmPaid = useCallback(async () => {
+    setError(null);
+    try {
+      setView(await confirmPayment());
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Не удалось подтвердить оплату');
     }
   }, []);
 
@@ -546,27 +561,69 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                 </div>
 
                 {view.payerVisible ? (
-                  <div id="payer">
-                    <small>Реквизиты для оплаты</small>
-                    <b>{view.payer.name}</b>
-                    <dl>
+                  <div id="payInfo">
+                    <small>Как оплатить</small>
+                    <p className="due">Оплатите до {view.payment.dueLabel}</p>
+                    <div className="paySteps">
+                      {view.payment.steps.map((step, index) => (
+                        <p key={step}>
+                          <b>{index + 1}</b>
+                          <span>{step}</span>
+                        </p>
+                      ))}
+                    </div>
+
+                    <dl className="requisites">
                       <div>
-                        <dt>ИНН</dt>
-                        <dd>{view.payer.inn}</dd>
+                        <dt>Получатель</dt>
+                        <dd>{view.payment.recipient.name}</dd>
                       </div>
                       <div>
-                        <dt>КПП</dt>
-                        <dd>{view.payer.kpp}</dd>
+                        <dt>ИНН / КПП</dt>
+                        <dd>
+                          {view.payment.recipient.inn} / {view.payment.recipient.kpp}
+                        </dd>
                       </div>
                       <div>
-                        <dt>Адрес</dt>
-                        <dd>{view.payer.address}</dd>
+                        <dt>Банк</dt>
+                        <dd>{view.payment.recipient.bank}</dd>
                       </div>
                       <div>
-                        <dt>Почта</dt>
-                        <dd>{view.payer.email}</dd>
+                        <dt>БИК</dt>
+                        <dd>{view.payment.recipient.bik}</dd>
+                      </div>
+                      <div>
+                        <dt>Р/с</dt>
+                        <dd>{view.payment.recipient.account}</dd>
+                      </div>
+                      <div>
+                        <dt>Сумма</dt>
+                        <dd>{formatMoney(view.totalKopecks)}</dd>
+                      </div>
+                      <div>
+                        <dt>Назначение</dt>
+                        <dd>{view.payment.purpose}</dd>
                       </div>
                     </dl>
+
+                    <p className="payerLine">
+                      Плательщик: {view.payer.name}, ИНН {view.payer.inn}
+                    </p>
+
+                    {view.payment.confirmed ? (
+                      <p className="paidConfirmed" role="status">
+                        Вы подтвердили оплату {view.payment.confirmedLabel} — ждём поступления,
+                        сверяем платёж.
+                      </p>
+                    ) : (
+                      <button id="paid" onClick={() => void confirmPaid()}>
+                        Я оплатил счёт
+                      </button>
+                    )}
+
+                    <p className="payNote">
+                      Реквизиты учебные: документ не предназначен для реальных платежей.
+                    </p>
                   </div>
                 ) : null}
               </section>

@@ -157,6 +157,26 @@ describe('API кабинета покупателя', () => {
     expect(next.notifications.unreadCount).toBe(3);
   });
 
+  it('принимает подтверждение оплаты только на этапе оплаты', async () => {
+    await move('awaiting_payment');
+
+    const confirm = await app.inject({ method: 'POST', url: '/api/orders/853933/payment-confirmed' });
+    expect(confirm.statusCode).toBe(200);
+    const view = confirm.json<{ order: OrderView }>().order;
+    expect(view.payment.confirmed).toBe(true);
+    expect(view.payment.confirmedLabel).not.toBeNull();
+    // Этап не меняется: платёж ещё нужно сверить.
+    expect(view.stage).toBe('awaiting_payment');
+
+    // На других этапах подтверждать нечего.
+    await move('matching');
+    const tooEarly = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/payment-confirmed',
+    });
+    expect(tooEarly.statusCode).toBe(409);
+  });
+
   it('отдаёт документацию OpenAPI и Swagger UI', async () => {
     const spec = await app.inject({ method: 'GET', url: '/api/openapi.json' });
     expect(spec.statusCode).toBe(200);
@@ -169,6 +189,7 @@ describe('API кабинета покупателя', () => {
         '/api/orders/{number}/invoice.pdf',
         '/api/orders/{number}/notifications/read',
         '/api/orders/{number}/demo-state',
+        '/api/orders/{number}/payment-confirmed',
       ]),
     );
 

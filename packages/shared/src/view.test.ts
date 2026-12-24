@@ -189,11 +189,13 @@ describe('оплата и поставки', () => {
     expect(view.payment.state).toBe('awaiting_payment');
     // На этом этапе сводка читается как требование оплаты, а не как «Итого».
     expect(view.summaryLabel).toBe('К оплате');
-    expect(view.action).toEqual({
-      visible: true,
-      label: 'Оплатить счёт',
-      targetStage: 'assembly',
-    });
+    // Кнопки «оплатить» нет: оплата идёт по реквизитам, в интерфейсе — инструкция.
+    expect(view.action.visible).toBe(false);
+    expect(view.payment.dueLabel).toBe('25 декабря 2026');
+    expect(view.payment.recipient.inn).toBe('0000000001');
+    expect(view.payment.purpose).toBe('Оплата счёта № DEMO-853933');
+    expect(view.payment.steps).toHaveLength(3);
+    expect(view.payment.confirmed).toBe(false);
   });
 
   it('«Заказ собирают»: оплачено, первая поставка на сборке', () => {

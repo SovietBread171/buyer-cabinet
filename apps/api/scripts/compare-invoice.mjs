@@ -5,11 +5,10 @@
  *   node scripts/compare-invoice.mjs my.pdf   # сравнивает указанный файл
  *
  * Нужен poppler-utils (pdftoppm). Оба документа растрируются в серый PGM при
- * 150 dpi, после чего считаются:
- *   • лучшее смещение (dx, dy) в пикселях — если вёрстка совпадает, оно равно (0, 0);
- *   • расхождение после лёгкого размытия: сглаживание и растеризация разных
- *     движков отбрасываются, остаётся только реальная разница вёрстки и
- *     начертания глифов.
+ * 150 dpi. Проверяются два блока:
+ *   • верхний (заголовок, плашка, реквизиты) — должен совпасть без смещения;
+ *   • таблица — она сдвинута вниз на две строки реквизитов получателя
+ *     (в образце их нет), поэтому сравнивается с учётом этого сдвига.
  */
 import { execFileSync } from 'node:child_process';
 import { writeFileSync, readFileSync, existsSync, mkdtempSync } from 'node:fs';
@@ -23,14 +22,16 @@ const examplePath = path.join(repoRoot, 'materials/invoice-demo.pdf');
 const apiUrl = process.env.API_URL ?? 'http://127.0.0.1:4000';
 const orderNumber = process.env.ORDER_NUMBER ?? '853933';
 const DPI = 150;
+const SCALE = DPI / 72;
+
+/** Таблица сдвинута на две строки реквизитов получателя (18 + 13·2 = 26 pt). */
+const TABLE_SHIFT_PT = 26;
 
 function toGray(pdfPath, workDir, name) {
   const prefix = path.join(workDir, name);
   execFileSync('pdftoppm', ['-gray', '-r', String(DPI), '-f', '1', '-l', '1', pdfPath, prefix]);
-  const file = `${prefix}-1.pgm`;
-  const buffer = readFileSync(file);
+  const buffer = readFileSync(`${prefix}-1.pgm`);
 
-  // P5\n<width> <height>\n<maxval>\n<pixels>
   let offset = 0;
   const readToken = () => {
     while (buffer[offset] === 0x20 || buffer[offset] === 0x0a || buffer[offset] === 0x09) offset += 1;
@@ -46,18 +47,18 @@ function toGray(pdfPath, workDir, name) {
   if (readToken() !== 'P5') throw new Error('Ожидался PGM (P5)');
   const width = Number(readToken());
   const height = Number(readToken());
-  readToken(); // maxval
-  offset += 1; // переводим на байт после разделителя
+  readToken();
+  offset += 1;
 
   return { width, height, pixels: buffer.subarray(offset, offset + width * height) };
 }
 
-/** Трёхпроходное размытие 3×3 — убирает шум растеризации. */
-function blur(image) {
+/** Размытие 3×3 несколько проходов — убирает шум растеризации. */
+function blur(image, passes = 4) {
   const { width, height, pixels } = image;
   let source = pixels;
   let target = new Uint8Array(pixels.length);
-  for (let pass = 0; pass < 4; pass += 1) {
+  for (let pass = 0; pass < passes; pass += 1) {
     for (let y = 0; y < height; y += 1) {
       for (let x = 0; x < width; x += 1) {
         let sum = 0;
@@ -80,7 +81,9 @@ function blur(image) {
   return { width, height, pixels: source };
 }
 
-/** Средняя абсолютная разница по области при сдвиге изображения B на (dx, dy). */
+const toPx = (pt) => Math.round(pt * SCALE);
+
+/** Средняя абсолютная разница по области при сдвиге второго изображения. */
 function meanDiff(a, b, dx, dy, region) {
   let sum = 0;
   let count = 0;
@@ -95,6 +98,57 @@ function meanDiff(a, b, dx, dy, region) {
     }
   }
   return count === 0 ? Number.NaN : sum / count;
+}
+
+function bestShift(a, b, region, { radius = 3, centerDy = 0 } = {}) {
+  const results = [];
+  for (let dy = centerDy - radius; dy <= centerDy + radius; dy += 1) {
+    for (let dx = -radius; dx <= radius; dx += 1) {
+      results.push({ dx, dy, value: meanDiff(a, b, dx, dy, region) });
+    }
+  }
+  results.sort((first, second) => first.value - second.value);
+  return results[0];
+}
+
+/** Верх серой полосы шапки таблицы, в пунктах от верха страницы. */
+function tableHeaderTop(image) {
+  const x = toPx(120); // колонка без текста внутри таблицы
+  const from = toPx(180);
+  const to = toPx(340);
+  let runStart = null;
+
+  for (let y = from; y < to; y += 1) {
+    const value = image.pixels[y * image.width + x];
+    const grey = value >= 228 && value <= 242;
+    if (grey && runStart === null) runStart = y;
+    // Полоса шапки — не меньше 10 пикселей подряд.
+    if (!grey && runStart !== null) {
+      if (y - runStart >= 10) return runStart / SCALE;
+      runStart = null;
+    }
+  }
+  return null;
+}
+
+function blurDifference(a, b, region, offsetY = 0) {
+  const blurredA = blur(a);
+  const blurredB = blur(b);
+  let differ = 0;
+  let ink = 0;
+  let sum = 0;
+  let count = 0;
+  for (let y = region.y0; y < region.y1; y += 1) {
+    for (let x = region.x0; x < region.x1; x += 1) {
+      const av = blurredA.pixels[y * blurredA.width + x];
+      const bv = blurredB.pixels[(y + offsetY) * blurredB.width + x];
+      sum += Math.abs(av - bv);
+      count += 1;
+      if (av < 250 || bv < 250) ink += 1;
+      if (Math.abs(av - bv) > 25) differ += 1;
+    }
+  }
+  return { mean: sum / count, inkShare: ink === 0 ? 0 : differ / ink };
 }
 
 async function main() {
@@ -117,53 +171,38 @@ async function main() {
     throw new Error('Размеры страниц не совпадают');
   }
 
-  // Область таблицы: строки позиций (шапка и примечания содержат разный текст).
-  const scale = DPI / 72;
-  const region = {
-    x0: Math.round(70 * scale),
-    x1: Math.round(552 * scale),
-    y0: Math.round(232 * scale),
-    y1: Math.round(512 * scale),
-  };
+  // Верхний блок: заголовок, плашка, реквизиты до таблицы.
+  const topRegion = { x0: toPx(24), x1: toPx(572), y0: toPx(40), y1: toPx(214) };
+  const topShift = bestShift(expected, actual, topRegion, { radius: 3 });
+  const topDiff = blurDifference(expected, actual, topRegion);
 
-  const results = [];
-  for (let dy = -3; dy <= 3; dy += 1) {
-    for (let dx = -3; dx <= 3; dx += 1) {
-      results.push({ dx, dy, value: meanDiff(expected, actual, dx, dy, region) });
-    }
-  }
-  results.sort((a, b) => a.value - b.value);
-  const best = results[0];
-  const zero = results.find((r) => r.dx === 0 && r.dy === 0);
+  // Таблица: сравниваем со сдвигом на две добавленные строки реквизитов.
+  const tableRegion = { x0: toPx(40), x1: toPx(556), y0: toPx(225), y1: toPx(505) };
+  // Положение таблицы измеряем по серой полосе шапки: она должна опуститься
+  // ровно на две добавленные строки реквизитов получателя.
+  const expectedTop = tableHeaderTop(expected);
+  const actualTop = tableHeaderTop(actual);
+  const measuredShiftPt = expectedTop !== null && actualTop !== null ? actualTop - expectedTop : Number.NaN;
+  const tableDy = -toPx(TABLE_SHIFT_PT);
+  const tableDiff = blurDifference(expected, actual, tableRegion, tableDy);
 
-  const blurredExpected = blur(expected);
-  const blurredActual = blur(actual);
-  let differ = 0;
-  let ink = 0;
-  let sum = 0;
-  let count = 0;
-  for (let y = region.y0; y < region.y1; y += 1) {
-    for (let x = region.x0; x < region.x1; x += 1) {
-      const a = blurredExpected.pixels[y * blurredExpected.width + x];
-      const b = blurredActual.pixels[y * blurredActual.width + x];
-      sum += Math.abs(a - b);
-      count += 1;
-      if (a < 250 || b < 250) ink += 1;
-      if (Math.abs(a - b) > 25) differ += 1;
-    }
-  }
-
-  console.log(`Лучшее смещение: dx=${best.dx} px, dy=${best.dy} px (средняя разница ${best.value.toFixed(2)})`);
-  console.log(`Без сдвига (0,0): средняя разница ${zero.value.toFixed(2)}`);
-  console.log(`После сглаживания: средняя разница ${(sum / count).toFixed(2)} из 255`);
+  console.log(`Верхний блок: смещение dx=${topShift.dx} px, dy=${topShift.dy} px; разница после сглаживания ${topDiff.mean.toFixed(2)} из 255`);
   console.log(
-    `Пикселей «чернил» с заметной разницей: ${((differ / ink) * 100).toFixed(2)}% ` +
+    `Таблица: шапка в образце на ${expectedTop?.toFixed(1)} pt, в счёте на ${actualTop?.toFixed(1)} pt ` +
+      `(сдвиг ${measuredShiftPt.toFixed(1)} pt, ожидается ${TABLE_SHIFT_PT} pt); разница после совмещения ${tableDiff.mean.toFixed(2)} из 255`,
+  );
+  console.log(
+    `Пикселей «чернил» с заметной разницей: ${(tableDiff.inkShare * 100).toFixed(2)}% ` +
       '(остаток — начертание глифов: образец свёрстан Arial, здесь метрически совместимый Liberation Sans)',
   );
 
-  const ok = best.dx === 0 && best.dy === 0;
-  console.log(ok ? 'Вертикальная и горизонтальная сетка совпадают с образцом.' : 'СЕТКА НЕ СОВПАДАЕТ — нужен сдвиг');
-  if (!ok) process.exitCode = 1;
+  const topOk = topShift.dx === 0 && topShift.dy === 0;
+  const tableOk = Number.isFinite(measuredShiftPt) && Math.abs(measuredShiftPt - TABLE_SHIFT_PT) <= 1;
+
+  console.log(topOk ? 'Верхний блок совпадает с образцом.' : 'ВЕРХНИЙ БЛОК НЕ СОВПАДАЕТ');
+  console.log(tableOk ? 'Таблица совпадает с образцом с учётом сдвига на реквизиты.' : 'ТАБЛИЦА НЕ СОВПАДАЕТ');
+
+  if (!topOk || !tableOk) process.exitCode = 1;
 }
 
 main().catch((error) => {

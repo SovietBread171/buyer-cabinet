@@ -28,6 +28,8 @@ CREATE TABLE IF NOT EXISTS orders (
   stage                 TEXT NOT NULL,
   -- Когда покупатель последний раз открывал уведомления.
   notifications_read_at TEXT,
+  -- Когда покупатель нажал «Я оплатил счёт».
+  payment_confirmed_at  TEXT,
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL
 );
@@ -74,6 +76,10 @@ function migrate(db: Db): void {
 
   if (!names.has('notifications_read_at')) {
     db.exec('ALTER TABLE orders ADD COLUMN notifications_read_at TEXT');
+  }
+
+  if (!names.has('payment_confirmed_at')) {
+    db.exec('ALTER TABLE orders ADD COLUMN payment_confirmed_at TEXT');
   }
 }
 

@@ -2,6 +2,7 @@ import { formatMoney, lineTotalKopecks } from './money';
 import {
   SCENARIO_BATCHES,
   SCENARIO_EVENTS,
+  SCENARIO_PAYMENT,
   SCENARIO_REPLY,
   STAGE_INFO,
   type EventIcon,
@@ -214,7 +215,30 @@ export interface OrderView {
     downloadName: string;
     fileLabel: string;
   };
-  payment: { state: PaymentState; title: string; short: string; description: string };
+  payment: {
+    state: PaymentState;
+    title: string;
+    short: string;
+    description: string;
+    /** Срок оплаты из демо-сценария. */
+    dueLabel: string;
+    /** Назначение платежа — по нему компания сверяет поступление. */
+    purpose: string;
+    /** Реквизиты получателя: куда платить. */
+    recipient: {
+      name: string;
+      inn: string;
+      kpp: string;
+      bank: string;
+      bik: string;
+      account: string;
+    };
+    /** Порядок действий покупателя на этапе оплаты. */
+    steps: string[];
+    /** Покупатель нажал «Я оплатил счёт». */
+    confirmed: boolean;
+    confirmedLabel: string | null;
+  };
   payer: PayerRecord & { isFictional: boolean };
   demo: { scenarios: Array<{ index: number; title: string }> };
 }
@@ -468,6 +492,8 @@ export interface BuildOrderViewInput {
   createdAt: string;
   /** Когда покупатель последний раз открывал уведомления. */
   notificationsReadAt?: string | null;
+  /** Когда покупатель подтвердил оплату счёта. */
+  paymentConfirmedAt?: string | null;
 }
 
 /** Единственное место, где данные заявки превращаются в то, что видит покупатель. */
@@ -520,17 +546,17 @@ export function buildOrderView(input: BuildOrderViewInput): OrderView {
     amountLabel: matchedCount > 0 ? formatMoney(totalKopecks) : 'В расчёте',
     countLabel,
     notifications: buildNotifications(stageIndex, input.notificationsReadAt ?? null),
-    // Реквизиты плательщика показываем с этапа «Ожидает оплаты»: до оплаты
-    // они покупателю не нужны.
-    payerVisible: stageIndex >= 4,
+    // Инструкция по оплате и реквизиты нужны только на самом этапе оплаты:
+    // до него платить рано, после — уже поздно.
+    payerVisible: stageIndex === 4,
     shippingEta: longestEta(record.items, matchedCount),
     info: STAGE_INFO[stageIndex] ?? '',
+    // Основная кнопка есть только на подтверждении предложения: оплата идёт
+    // в банке покупателя, в интерфейсе — инструкция и подтверждение.
     action:
       stageIndex === 3
         ? { visible: true, label: 'Подтвердить предложение', targetStage: 'awaiting_payment' as Stage }
-        : stageIndex === 4
-          ? { visible: true, label: 'Оплатить счёт', targetStage: 'assembly' as Stage }
-          : { visible: false, label: '', targetStage: null },
+        : { visible: false, label: '', targetStage: null },
     notice:
       stageIndex === 2
         ? {
@@ -554,6 +580,16 @@ export function buildOrderView(input: BuildOrderViewInput): OrderView {
       title: PAYMENT_META[meta.payment].title,
       short: PAYMENT_META[meta.payment].short,
       description: PAYMENT_META[meta.payment].description,
+      dueLabel: SCENARIO_PAYMENT.dueLabel,
+      purpose: `Оплата счёта № ${record.invoice.number}`,
+      recipient: { ...SCENARIO_PAYMENT.recipient },
+      steps: [
+        `Скачайте счёт и оплатите его в своём банке по реквизитам ниже — сумма ${formatMoney(totalKopecks)}.`,
+        `В назначении платежа укажите: «Оплата счёта № ${record.invoice.number}».`,
+        'После оплаты нажмите «Я оплатил счёт»: мы сверим поступление и переведём заявку в работу.',
+      ],
+      confirmed: Boolean(input.paymentConfirmedAt),
+      confirmedLabel: input.paymentConfirmedAt ? formatWhen(input.paymentConfirmedAt) : null,
     },
     payer: record.payer,
     demo: {

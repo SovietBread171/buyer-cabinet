@@ -251,6 +251,27 @@ export const orderViewSchema = {
         title: { type: 'string' },
         short: { type: 'string' },
         description: { type: 'string' },
+        dueLabel: { type: 'string', examples: ['25 декабря 2026'] },
+        purpose: { type: 'string', examples: ['Оплата счёта № DEMO-853933'] },
+        confirmed: {
+          type: 'boolean',
+          description: 'Покупатель нажал «Я оплатил счёт» — платёж ждёт сверки',
+        },
+        confirmedLabel: nullableString,
+        steps: { type: 'array', items: { type: 'string' } },
+        recipient: {
+          type: 'object',
+          additionalProperties: true,
+          description: 'Реквизиты получателя платежа (учебные)',
+          properties: {
+            name: { type: 'string' },
+            inn: { type: 'string' },
+            kpp: { type: 'string' },
+            bank: { type: 'string' },
+            bik: { type: 'string' },
+            account: { type: 'string' },
+          },
+        },
       },
     },
     payer: {

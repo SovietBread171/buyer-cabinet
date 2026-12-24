@@ -16,6 +16,7 @@ export interface LoadedOrder {
   createdAt: string;
   updatedAt: string;
   notificationsReadAt: string | null;
+  paymentConfirmedAt: string | null;
 }
 
 interface OrderRow {
@@ -28,6 +29,7 @@ interface OrderRow {
   invoice_note: string | null;
   stage: string;
   notifications_read_at: string | null;
+  payment_confirmed_at: string | null;
   created_at: string;
   updated_at: string;
 }
@@ -78,6 +80,7 @@ export function loadOrder(db: Db, number: string): LoadedOrder | null {
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     notificationsReadAt: row.notifications_read_at ?? null,
+    paymentConfirmedAt: row.payment_confirmed_at ?? null,
   };
 }
 
@@ -205,6 +208,18 @@ export function markNotificationsRead(
   );
 }
 
+/**
+ * Покупатель подтвердил оплату счёта. Деньги при этом не двигаются: компания
+ * сверяет поступление, поэтому этап остаётся «Ожидает оплаты».
+ */
+export function markPaymentConfirmed(db: Db, orderNumber: string, now: Date = new Date()): void {
+  db.prepare('UPDATE orders SET payment_confirmed_at = ?, updated_at = ? WHERE number = ?').run(
+    now.toISOString(),
+    now.toISOString(),
+    orderNumber,
+  );
+}
+
 export interface ApplyStageResult {
   ok: true;
   stage: Stage;
@@ -272,8 +287,11 @@ export function applyStage(
 
     // В демо-режиме переход на другой этап сбрасывает отметку о прочтении:
     // на новом этапе у покупателя снова есть новые уведомления.
+    // Демо-переключатель: новый этап — новые уведомления и снятое подтверждение оплаты.
     db.prepare(
-      'UPDATE orders SET stage = ?, notifications_read_at = NULL, updated_at = ? WHERE number = ?',
+      `UPDATE orders
+         SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
+       WHERE number = ?`,
     ).run(stage, now.toISOString(), orderNumber);
   });
 

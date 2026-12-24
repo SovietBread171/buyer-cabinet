@@ -104,16 +104,16 @@ header .wrap.line {
   }
 }
 
-/* --- Реквизиты для оплаты ------------------------------------------------- */
+/* --- Оплата: инструкция и подтверждение ----------------------------------- */
 
-#payer {
+#payInfo {
   border-top: 1px solid var(--rule);
   margin-top: 20px;
   padding-top: 16px;
   font-size: 14px;
 }
 
-#payer small {
+#payInfo small {
   margin: 0 0 6px;
   color: var(--dim);
   font-size: 12px;
@@ -121,120 +121,105 @@ header .wrap.line {
   text-transform: uppercase;
 }
 
-#payer b {
+#payInfo .due {
+  margin: 0;
+  color: var(--ink);
   font-size: 14px;
+  font-weight: 600;
 }
 
-#payer dl {
+/* Шаги — обычные блоки, а не список: глобальные стили `li` из макета
+   (абсолютные линии-коннекторы) ломают сетку внутри карточки оплаты. */
+#payInfo .paySteps {
+  margin: 10px 0 0;
+  display: grid;
+  gap: 8px;
+}
+
+#payInfo .paySteps p {
+  margin: 0;
+  display: grid;
+  grid-template-columns: 20px minmax(0, 1fr);
+  gap: 8px;
+  color: var(--dim);
+  font-size: 13px;
+  line-height: 1.45;
+}
+
+#payInfo .paySteps b {
+  display: grid;
+  place-items: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #e4f2ef;
+  color: var(--brand);
+  font-size: 11px;
+  font-weight: 700;
+}
+
+#payInfo .requisites {
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border-top: 1px solid var(--rule);
   display: grid;
   grid-template-columns: minmax(0, 1fr);
-  margin: 10px 0 0;
   gap: 6px;
   font-size: 13px;
 }
 
-#payer dl div {
+#payInfo .requisites div {
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: 10px;
 }
 
-#payer dd {
+#payInfo .requisites dd {
   text-align: right;
   font-variant-numeric: tabular-nums;
+  overflow-wrap: anywhere;
 }
 
-/* --- Демо-режим: свёрнутый блок в правом нижнем углу ---------------------- */
-
-#demo {
-  position: fixed;
-  right: 16px;
-  bottom: 16px;
-  z-index: 5;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-end;
-  gap: 10px;
-}
-
-#demoToggle {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  background: #123149;
-  color: #a0f0dd;
-  box-shadow: 0 7px 24px #08203942;
-}
-
-#demoToggle:hover {
-  background: #1b4560;
-}
-
-#demoToggle svg {
-  width: 21px;
-  height: 21px;
-}
-
-#demoPanel {
-  width: 268px;
-  max-height: 62vh;
-  overflow: auto;
-  padding: 12px 14px 8px;
-  background: var(--paper);
-  border-radius: 14px;
-  box-shadow: 0 12px 34px #08203938;
-  text-align: left;
-}
-
-#demoPanel h2 {
-  font-size: 14px;
-  letter-spacing: -0.2px;
-}
-
-#demoPanel .hint {
-  margin: 4px 0 10px;
+#payInfo .payerLine {
+  margin: 12px 0 0;
   color: var(--dim);
-  font-size: 12px;
+  font-size: 12.5px;
+  line-height: 1.45;
+}
+
+#paid {
+  width: 100%;
+  min-height: 41px;
+  margin-top: 12px;
+  border-radius: 10px;
+  background: linear-gradient(#fff, #f6f9fb);
+  box-shadow: 0 1px 3px #12304612, inset 0 0 0 1px #cedbe3;
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+#paid:hover {
+  background: #ebf2f6;
+  box-shadow: inset 0 0 0 1px #a3bac9;
+}
+
+#payInfo .paidConfirmed {
+  margin: 12px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: #e8f6f1;
+  color: #0d5c4a;
+  font-size: 13px;
+  font-weight: 600;
   line-height: 1.4;
 }
 
-#demoPanel .line {
-  justify-content: space-between;
-}
-
-#demoPanel #play > span:not([hidden]) {
-  display: flex;
-  align-items: center;
-}
-
-#demoPanel #play {
-  width: 100%;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-  gap: 8px;
-  min-height: 38px;
-  margin-bottom: 8px;
-  border-radius: 9px;
-  background: linear-gradient(#087d71, #00675f);
-  color: #fff;
-  font-size: 13px;
-  font-weight: 600;
-  justify-content: center;
-}
-
-#demoPanel #play:hover {
-  background: #005a54;
-}
-
-#demoPanel .choice {
-  font-size: 13px;
-  padding: 9px 2px;
-  color: var(--ink);
-}
-
-#demoPanel .choice:hover {
-  background: #f2f7f8;
+#payInfo .payNote {
+  margin: 10px 0 0;
+  color: var(--faint, #98a2b3);
+  font-size: 11.5px;
+  line-height: 1.4;
 }
 
 /* --- Телефон: контент во всю ширину, без боковых полей -------------------- */

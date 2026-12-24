@@ -1,450 +1,507 @@
-import { DEMO_PRESETS, presetByState, type DemoPreset } from './demo';
-import { formatKopecks, lineTotalKopecks } from './money';
+import { formatMoney, lineTotalKopecks } from './money';
 import {
-  ITEM_STATUS_META,
-  MAIN_PIPELINE,
+  SCENARIO_BATCHES,
+  SCENARIO_EVENTS,
+  SCENARIO_REPLY,
+  STAGE_INFO,
+  type EventIcon,
+  type ScenarioBatch,
+  type ScenarioEvent,
+} from './scenario';
+import {
   PAYMENT_META,
   STAGE_META,
+  STAGES,
   countMatched,
   countPending,
   type PaymentState,
-  type PipelineStage,
-  type ProcessingStage,
+  type Stage,
 } from './statuses';
 import type { OrderEventRecord, OrderItemRecord, OrderRecord, PayerRecord } from './types';
 
 const MSK = 'Europe/Moscow';
 
-export function formatDateLong(iso: string): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'long',
-    year: 'numeric',
-    timeZone: MSK,
-  })
-    .format(new Date(iso))
-    .replace(' г.', '');
-}
+const MONTHS_SHORT = ['янв', 'фев', 'мар', 'апр', 'мая', 'июн', 'июл', 'авг', 'сен', 'окт', 'ноя', 'дек'];
 
-export function formatDateTimeShort(iso: string): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: 'numeric',
-    month: 'short',
+/** Части даты в московском времени — без Intl, чтобы сервер и браузер совпадали. */
+function parts(iso: string): { day: number; month: number; year: number; hours: number; minutes: number } {
+  const date = new Date(iso);
+  const formatted = new Intl.DateTimeFormat('ru-RU', {
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
     timeZone: MSK,
-  })
-    .format(new Date(iso))
-    .replace(' г.', '');
+  }).formatToParts(date);
+  const pick = (type: string) => Number(formatted.find((part) => part.type === type)?.value ?? 0);
+  return { day: pick('day'), month: pick('month'), year: pick('year'), hours: pick('hour'), minutes: pick('minute') };
+}
+
+/** «24 дек · 13:06» — как подписи под этапами и в хронологии. */
+export function formatWhen(iso: string): string {
+  const p = parts(iso);
+  const time = `${String(p.hours).padStart(2, '0')}:${String(p.minutes).padStart(2, '0')}`;
+  return `${p.day} ${MONTHS_SHORT[p.month - 1]} · ${time}`;
+}
+
+/** «30 дек» — короткая подпись плановой даты. */
+export function formatDayShort(iso: string): string {
+  const p = parts(iso);
+  return `${p.day} ${MONTHS_SHORT[p.month - 1]}`;
+}
+
+/** «30 декабря» — как в плане поставок. */
+export function formatDayLong(iso: string): string {
+  const p = parts(iso);
+  return `${p.day} ${LONG_MONTHS[p.month - 1]}`;
+}
+
+const LONG_MONTHS = [
+  'января',
+  'февраля',
+  'марта',
+  'апреля',
+  'мая',
+  'июня',
+  'июля',
+  'августа',
+  'сентября',
+  'октября',
+  'ноября',
+  'декабря',
+];
+
+/** «24 декабря 2026» — дата заявки. */
+export function formatDateLong(iso: string): string {
+  const p = parts(iso);
+  return `${p.day} ${LONG_MONTHS[p.month - 1]} ${p.year}`;
+}
+
+export type RouteIcon = EventIcon | 'document' | 'card';
+
+export interface RouteStepView {
+  id: string;
+  label: string;
+  icon: RouteIcon;
+  state: 'passed' | 'present' | 'future';
+  stamp: string;
+  isDelivery: boolean;
+  ariaLabel: string;
+}
+
+export interface HistoryEntryView {
+  id: string;
+  icon: EventIcon;
+  iso: string;
+  when: string;
+  who: string;
+  title: string;
+  message: string;
 }
 
 export interface ItemView {
   id: number;
-  status: OrderItemRecord['status'];
-  statusTitle: string;
-  statusHint: string;
-  clientName: string;
-  supplier: { name: string; sku: string | null } | null;
+  /** Исходная формулировка покупателя. */
+  request: string;
+  /** Заголовок строки: товар поставщика, если позиция подобрана. */
+  name: string;
+  matched: boolean;
+  /** Позиция, по которой на этапе уточнения ждут ответа покупателя. */
+  clarifying: boolean;
+  image: string;
   quantity: number;
   unit: string;
+  quantityLabel: string;
   unitPriceKopecks: number | null;
   lineTotalKopecks: number | null;
-  shippingEta: string | null;
+  priceLabel: string;
+  totalLabel: string;
+  sku: string | null;
+  positionLabel: string;
+  smallLabel: string;
+  /** Предложение поставщика — есть и у позиции, ожидающей решения. */
+  offer: {
+    name: string;
+    sku: string;
+    unitPriceKopecks: number;
+    unitPriceLabel: string;
+    lineTotalKopecks: number;
+    lineTotalLabel: string;
+  } | null;
+  /** Данные страницы позиции: заголовок, поля, пояснение, действие. */
+  page: {
+    heading: string;
+    skuLabel: string | null;
+    priceLabel: string | null;
+    totalLabel: string | null;
+    deliveryLabel: string;
+    deliveryValue: string;
+    statusLabel: string | null;
+    note: string | null;
+    action: { label: string; targetStage: Stage } | null;
+  };
+  searchText: string;
+  batchIndex: 0 | 1;
+  deliveryLabel: 'Доставка' | 'Доставлено';
+  deliveryValue: string;
+  deliveryIso: string | null;
+  deliveryDayLong: string | null;
 }
 
-export interface TotalsView {
-  matchedCount: number;
-  pendingCount: number;
-  totalCount: number;
-  totalKopecks: number;
-  isFinal: boolean;
-  /** «Итог по 9 подобранным позициям» */
-  caption: string;
-  /** Пояснение про неподобранные позиции; null, если их нет. */
-  pendingNote: string | null;
-  /** Почему итог ещё может измениться. */
-  changeNote: string | null;
-  vatNote: string;
-  shippingEta: string | null;
-  shippingNote: string | null;
-}
-
-export interface PipelineStepView {
-  id: PipelineStage;
+export interface BatchView {
+  index: 0 | 1;
   title: string;
-  short: string;
-  state: 'done' | 'current' | 'todo';
+  day: string;
+  dayLong: string;
+  iso: string;
+  state: 'По плану' | 'На сборке' | 'В пути' | 'Получено';
+  icon: 'truck' | 'check' | 'clock';
+  itemIds: number[];
 }
-
-export interface ProcessingView {
-  stage: ProcessingStage;
-  title: string;
-  description: string;
-  nextHint: string;
-  steps: PipelineStepView[];
-  canceled: boolean;
-  /** Действие покупателя, если процесс приостановлен вопросом к нему. */
-  branch: { title: string; description: string } | null;
-  progressLabel: string;
-}
-
-export interface PaymentView {
-  state: PaymentState;
-  title: string;
-  short: string;
-  description: string;
-  isPreliminary: boolean;
-}
-
-export interface ActionView {
-  kind: 'none' | 'confirm' | 'pay' | 'clarify';
-  required: boolean;
-  title: string;
-  description: string;
-}
-
-export interface InvoiceView {
-  number: string;
-  title: string;
-  statusTitle: string;
-  isTraining: boolean;
-  note: string | null;
-  preliminary: boolean;
-  available: boolean;
-  path: string | null;
-  unavailableReason: string | null;
-}
-
-export interface PayerView extends PayerRecord {}
 
 export interface OrderView {
   number: string;
+  createdAtIso: string;
   createdAtLabel: string;
-  payer: PayerView;
+  stage: Stage;
+  stageIndex: number;
+  badge: string;
+  badgeAttention: boolean;
+  progressTitle: string;
+  route: RouteStepView[];
+  mobileStage: { title: string; stamp: string; iso: string };
+  history: HistoryEntryView[];
   items: ItemView[];
-  totals: TotalsView;
-  processing: ProcessingView;
-  payment: PaymentView;
-  action: ActionView;
-  invoice: InvoiceView;
-  events: OrderEventRecord[];
-  demo: {
-    presets: readonly DemoPreset[];
-    currentKey: string | null;
+  batches: BatchView[];
+  matchedCount: number;
+  pendingCount: number;
+  totalKopecks: number;
+  totalLabel: string;
+  summaryLabel: string;
+  amountLabel: string;
+  countLabel: string;
+  /** Самый длинный срок отгрузки среди подобранных позиций. */
+  shippingEta: string | null;
+  info: string;
+  action: { visible: boolean; label: string };
+  notice: { visible: boolean; title: string; text: string; itemId: number } | null;
+  invoice: {
+    number: string;
+    kind: string;
+    version: 1 | 2 | 3;
+    available: boolean;
+    path: string | null;
+    downloadName: string;
+    fileLabel: string;
   };
+  payment: { state: PaymentState; title: string; short: string; description: string };
+  payer: PayerRecord & { isFictional: boolean };
+  demo: { scenarios: Array<{ index: number; title: string }> };
 }
 
-/** Этап обработки → индекс текущего шага в основной линии. */
-const STAGE_TO_STEP_INDEX: Record<ProcessingStage, number> = {
-  received: 0,
-  matching: 1,
-  needs_clarification: 1,
-  offer_ready: 2,
-  confirmed: 3,
-  shipped: 4,
-  completed: 5,
-  canceled: -1,
-};
-
-/** «5-7 рабочих дней после оплаты» → 7 (верхняя граница срока в днях). */
 function etaUpperBoundDays(eta: string): number {
-  const match = /(\d+)\s*[-–—]\s*(\d+)/.exec(eta);
-  if (match) return Number(match[2]);
+  const range = /(\d+)\s*[-–—]\s*(\d+)/.exec(eta);
+  if (range) return Number(range[2]);
   const single = /(\d+)/.exec(eta);
   return single ? Number(single[1]) : 0;
 }
 
-function buildItems(record: OrderRecord): ItemView[] {
-  return record.items.map((item) => {
-    const meta = ITEM_STATUS_META[item.status];
-    const hasOffer = item.status === 'matched' && item.supplierName !== null;
-    const unitPrice = hasOffer ? requirePrice(item) : null;
+/** Срок отгрузки заявки — самый длинный из подобранных позиций. */
+function longestEta(items: OrderItemRecord[], matchedCount: number): string | null {
+  const etas = items
+    .filter((item) => item.id <= matchedCount && item.shippingEta)
+    .map((item) => item.shippingEta as string);
+  const unique = [...new Set(etas)];
+  unique.sort((a, b) => etaUpperBoundDays(b) - etaUpperBoundDays(a));
+  return unique[0] ?? null;
+}
+
+/** Итог заявки, если согласовать ожидающую позицию с указанной суммой. */
+function totalKopecksWithOffer(record: OrderRecord, itemId: number, offerLineTotal: number): number {
+  const base = record.items
+    .filter((item) => item.status === 'matched' && item.id !== itemId)
+    .reduce((sum, item) => sum + (item.unitPriceKopecks ?? 0) * item.quantity, 0);
+  return base + offerLineTotal;
+}
+
+/** SKU берётся из учебных данных, а для неподобранной позиции — по номеру. */
+function skuFor(item: OrderItemRecord): string {
+  return item.supplierSku ?? `DEMO-${String(item.id).padStart(3, '0')}`;
+}
+
+function normalize(text: string): string {
+  return text
+    .toLowerCase()
+    .replace(/ё/g, 'е')
+    .replace(/[×хx]/g, 'x')
+    .replace(/[–— -]/g, '');
+}
+
+function batchForItem(item: OrderItemRecord): 0 | 1 {
+  return item.id >= SCENARIO_BATCHES[1]!.firstItemId ? 1 : 0;
+}
+
+function batchState(batch: ScenarioBatch, stageIndex: number): BatchView['state'] {
+  if (stageIndex >= batch.deliveredStage) return 'Получено';
+  if (stageIndex >= batch.sentStage) return 'В пути';
+  if (stageIndex >= (batch.index === 0 ? 5 : 7)) return 'На сборке';
+  return 'По плану';
+}
+
+function buildBatches(items: ItemView[], stageIndex: number): BatchView[] {
+  return SCENARIO_BATCHES.map((batch) => {
+    const state = batchState(batch, stageIndex);
     return {
-      id: item.id,
-      status: item.status,
-      statusTitle: meta.title,
-      statusHint: meta.hint,
-      clientName: item.clientName,
-      supplier: hasOffer
-        ? { name: item.supplierName as string, sku: item.supplierSku }
-        : null,
-      quantity: item.quantity,
-      unit: item.unit,
-      unitPriceKopecks: unitPrice,
-      lineTotalKopecks: unitPrice === null ? null : lineTotalKopecks(item.quantity, unitPrice),
-      shippingEta: hasOffer ? item.shippingEta : null,
+      index: batch.index,
+      title: batch.title,
+      day: batch.day,
+      dayLong: formatDateLong(batch.iso),
+      iso: batch.iso,
+      state,
+      icon: state === 'Получено' ? 'check' : 'truck',
+      itemIds: items.filter((item) => item.batchIndex === batch.index).map((item) => item.id),
     };
   });
 }
 
-function requirePrice(item: OrderItemRecord): number {
-  if (item.unitPriceKopecks === null) {
-    throw new Error(`Подобранная позиция №${item.id} без цены`);
-  }
-  return item.unitPriceKopecks;
+function buildItems(record: OrderRecord, stageIndex: number, matchedCount: number): ItemView[] {
+  return record.items.map((item) => {
+    const matched = item.id <= matchedCount;
+    const clarifying = stageIndex === 2 && !matched;
+    const batch = SCENARIO_BATCHES[batchForItem(item)]!;
+    const delivered = stageIndex >= batch.deliveredStage;
+    const unitPrice = matched ? item.unitPriceKopecks : null;
+    const lineTotal = unitPrice === null ? null : lineTotalKopecks(item.quantity, unitPrice);
+    const sku = matched ? skuFor(item) : null;
+    const request = item.clientName;
+
+    // Предложение поставщика: у подобранной позиции — из строки заявки,
+    // у ожидающей решения — из справочной части (демо-аналог).
+    const offerName = item.supplierName ?? item.offer?.supplierName ?? null;
+    const offerPrice = item.unitPriceKopecks ?? item.offer?.unitPriceKopecks ?? null;
+    const offerSku = item.supplierSku ?? item.offer?.supplierSku ?? null;
+    const offer =
+      offerName !== null && offerPrice !== null && offerSku !== null
+        ? {
+            name: offerName,
+            sku: offerSku,
+            unitPriceKopecks: offerPrice,
+            unitPriceLabel: formatMoney(offerPrice),
+            lineTotalKopecks: lineTotalKopecks(item.quantity, offerPrice),
+            lineTotalLabel: formatMoney(lineTotalKopecks(item.quantity, offerPrice)),
+          }
+        : null;
+
+    const asking = stageIndex === 2 && !matched && offer !== null;
+    const heading = matched || asking ? (offerName ?? request) : request;
+    const batchIsDelivered = delivered;
+
+    const page: ItemView['page'] = {
+      heading,
+      skuLabel: matched ? sku : null,
+      priceLabel: matched || asking ? (offer?.unitPriceLabel ?? null) : null,
+      totalLabel: matched ? (lineTotal === null ? null : formatMoney(lineTotal)) : (offer?.lineTotalLabel ?? null),
+      deliveryLabel: batchIsDelivered ? 'Доставлено' : 'План доставки',
+      deliveryValue: formatDateLong(batch.iso),
+      statusLabel: matched || asking ? null : 'В подборе',
+      note: asking
+        ? `При оплате 25 декабря поставщик планирует доставку ${batch.day}. После согласования итог составит ${formatMoney(
+            totalKopecksWithOffer(record, item.id, offer?.lineTotalKopecks ?? 0),
+          )}.`
+        : matched && item.id === record.items.length
+          ? '24 декабря в 14:36 покупатель подтвердил диаметр и угол 45°.'
+          : matched && stageIndex < 5
+            ? 'Прогноз при оплате 25 декабря 2026 года.'
+            : null,
+      action: asking ? { label: 'Согласовать тройник', targetStage: 'offer_ready' as Stage } : null,
+    };
+
+    return {
+      id: item.id,
+      request,
+      name: matched ? (item.supplierName ?? request) : request,
+      matched,
+      clarifying,
+      image: `/products/p${item.id}.webp`,
+      quantity: item.quantity,
+      unit: item.unit,
+      quantityLabel: `${item.quantity} ${item.unit}`,
+      unitPriceKopecks: unitPrice,
+      lineTotalKopecks: lineTotal,
+      priceLabel: unitPrice === null ? '—' : formatMoney(unitPrice),
+      totalLabel: lineTotal === null ? '—' : formatMoney(lineTotal),
+      sku,
+      positionLabel: sku ?? `Позиция ${item.id}`,
+      smallLabel: matched
+        ? `Запрос · ${request}`
+        : stageIndex === 2
+          ? 'Требуется уточнение'
+          : 'В подборе',
+      offer,
+      page,
+      searchText: normalize([matched ? item.supplierName ?? '' : '', request, sku ?? ''].join(' ')),
+      batchIndex: batchForItem(item),
+      deliveryLabel: delivered ? 'Доставлено' : 'Доставка',
+      deliveryValue: matched ? batch.day : 'Уточняется',
+      deliveryIso: matched ? batch.iso : null,
+      deliveryDayLong: matched ? formatDateLong(batch.iso) : null,
+    };
+  });
 }
 
-function buildTotals(record: OrderRecord, items: ItemView[]): TotalsView {
-  const matchedCount = countMatched(items);
-  const pendingCount = countPending(items);
-  const totalCount = items.length;
-  const totalKopecks = items.reduce((sum, item) => sum + (item.lineTotalKopecks ?? 0), 0);
-  const isFinal = pendingCount === 0 && matchedCount > 0;
+/** Маршрут заявки: состав и подписи зависят от этапа. */
+function buildRoute(stageIndex: number): RouteStepView[] {
+  const events = SCENARIO_EVENTS;
+  const first = SCENARIO_BATCHES[0]!;
+  const second = SCENARIO_BATCHES[1]!;
 
-  const etas = items
-    .filter((item) => item.status === 'matched' && item.shippingEta)
-    .map((item) => item.shippingEta as string);
-  const uniqueEtas = [...new Set(etas)];
-  const longestEta = uniqueEtas.sort((a, b) => etaUpperBoundDays(b) - etaUpperBoundDays(a))[0] ?? null;
+  type Step = { label: string; icon: RouteIcon; iso: string; delivery?: ScenarioBatch };
+  const steps: Step[] = [
+    { label: 'Заявка', icon: 'list', iso: events[0]!.at },
+    { label: 'Подбор', icon: 'search', iso: events[2]!.at },
+    ...(stageIndex >= 2
+      ? [{ label: 'Уточнение', icon: 'chat' as RouteIcon, iso: SCENARIO_REPLY.at }]
+      : []),
+    { label: 'Согласование', icon: 'document', iso: events[4]!.at },
+    { label: 'Оплата', icon: 'card', iso: events[5]!.at },
+    { label: 'Сборка №1', icon: 'box', iso: events[6]!.at },
+    { label: '1-я поставка', icon: 'truck', iso: events[7]!.at, delivery: first },
+    ...(stageIndex >= 7 ? [{ label: 'Сборка №2', icon: 'box' as RouteIcon, iso: events[8]!.at }] : []),
+    { label: '2-я поставка', icon: 'truck', iso: events[9]!.at, delivery: second },
+    { label: 'Получено', icon: 'pin', iso: events[9]!.at },
+  ];
 
-  const caption =
-    matchedCount === 0
-      ? 'Подобранных позиций пока нет'
-      : pendingCount === 0
-        ? `Итог по ${matchedCount} ${positionsDative(matchedCount)}`
-        : `Итог по ${matchedCount} ${positionsDative(matchedCount)} из ${totalCount}`;
+  return steps.map((step, index) => {
+    const done = index < stageIndex || stageIndex === 9;
+    const state: RouteStepView['state'] = done ? 'passed' : index === stageIndex ? 'present' : 'future';
+    let stamp = done ? formatWhen(step.iso) : state === 'present' ? 'Сейчас' : '';
 
-  const pendingNote =
-    pendingCount === 0
-      ? null
-      : pendingCount === 1
-        ? `${record.items.find((item) => item.status === 'pending')?.clientName ?? 'Одна позиция'} — в итог не включена.`
-        : `${pendingCount} ${positionsDative(pendingCount)} — в итог не включены.`;
+    // У поставки, которая ещё не наступила, вместо времени — план или «В пути».
+    if (step.delivery && !done && stageIndex > 0) {
+      stamp =
+        stageIndex >= step.delivery.sentStage
+          ? 'В пути'
+          : `План · ${formatDayShort(step.delivery.iso)}`;
+    }
 
-  const changeNote =
-    pendingCount === 0
-      ? null
-        : matchedCount === 0
-          ? 'Сумма появится, когда мы подберём товары и зафиксируем цены.'
-          : 'Итог ещё изменится: после подбора оставшихся позиций сумма увеличится, и мы выставим окончательный счёт.';
-
-  const shippingNote =
-    uniqueEtas.length > 1
-      ? `Разные сроки по позициям — ориентируемся на самый длинный: ${longestEta}.`
-      : null;
-
-  return {
-    matchedCount,
-    pendingCount,
-    totalCount,
-    totalKopecks,
-    isFinal,
-    caption,
-    pendingNote,
-    changeNote,
-    vatNote: 'НДС не начисляется: документ учебный.',
-    shippingEta: longestEta,
-    shippingNote,
-  };
+    return {
+      id: `${step.label}-${index}`,
+      label: step.label,
+      icon: step.icon,
+      state,
+      stamp,
+      isDelivery: Boolean(step.delivery),
+      ariaLabel: `${step.label} ${stamp}`.trim(),
+    };
+  });
 }
 
-function positionsDative(count: number): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return 'позиции';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'позициям';
-  return 'позициям';
-}
+function buildHistory(stageIndex: number): HistoryEntryView[] {
+  const entries: ScenarioEvent[] = SCENARIO_EVENTS.slice(0, stageIndex + 1);
+  if (stageIndex >= 3) entries.splice(3, 0, SCENARIO_REPLY);
 
-function pluralPositionNominative(count: number): string {
-  const mod10 = count % 10;
-  const mod100 = count % 100;
-  if (mod10 === 1 && mod100 !== 11) return 'позиция';
-  if (mod10 >= 2 && mod10 <= 4 && (mod100 < 12 || mod100 > 14)) return 'позиции';
-  return 'позиций';
-}
-
-function buildProcessing(
-  stage: ProcessingStage,
-  payment: PaymentState,
-  items: ItemView[],
-): ProcessingView {
-  const meta = STAGE_META[stage];
-  const currentIndex = STAGE_TO_STEP_INDEX[stage];
-  const canceled = stage === 'canceled';
-
-  const steps: PipelineStepView[] = MAIN_PIPELINE.map((id, index) => ({
-    id,
-    title: STAGE_META[id].title,
-    short: STAGE_META[id].short,
-    state: canceled
-      ? 'todo'
-      : index < currentIndex
-        ? 'done'
-        : index === currentIndex
-          ? 'current'
-          : 'todo',
-  }));
-
-  const matchedCount = countMatched(items);
-  const pendingCount = countPending(items);
-  const progressLabel =
-    stage === 'received'
-      ? `Получено ${items.length} ${pluralPositionNominative(items.length)}`
-      : pendingCount === 0
-        ? `Подобрано ${matchedCount} из ${items.length}`
-        : `Подобрано ${matchedCount} из ${items.length}, ещё ${pendingCount} в работе`;
-
-  const branch =
-    stage === 'needs_clarification'
-      ? {
-          title: 'Нужно ваше решение по позиции 10',
-          description:
-            'Эту позицию не удалось подобрать однозначно. Подтвердите замену или уберите её из заявки — после этого мы завершим предложение.',
-        }
-      : null;
-
-  return {
-    stage,
-    title: meta.title,
-    description: meta.description,
-    nextHint: meta.nextHint,
-    steps,
-    canceled,
-    branch,
-    progressLabel,
-  };
-}
-
-function buildPayment(payment: PaymentState): PaymentView {
-  const meta = PAYMENT_META[payment];
-  return {
-    state: payment,
-    title: meta.title,
-    short: meta.short,
-    description: meta.description,
-    isPreliminary: payment === 'provisional',
-  };
-}
-
-function buildAction(
-  stage: ProcessingStage,
-  payment: PaymentState,
-  invoiceNumber: string,
-): ActionView {
-  if (stage === 'needs_clarification') {
-    return {
-      kind: 'clarify',
-      required: true,
-      title: 'Нужно ваше решение по позиции 10',
-      description:
-        'Мы не смогли подобрать её однозначно. Подтвердите замену или уберите позицию из заявки — обработка продолжится сразу после ответа.',
-    };
-  }
-  if (stage === 'offer_ready') {
-    return {
-      kind: 'confirm',
-      required: true,
-      title: 'Подтвердите предложение',
-      description:
-        'Проверьте состав, цены и сроки отгрузки. Если всё верно — подтвердите: счёт станет окончательным, и его можно будет оплатить.',
-    };
-  }
-  if (stage === 'confirmed' && payment === 'awaiting_payment') {
-    return {
-      kind: 'pay',
-      required: true,
-      title: 'Оплатите счёт',
-      description: `Счёт ${invoiceNumber} окончательный. Отгрузка начнётся после оплаты.`,
-    };
-  }
-  if (stage === 'canceled') {
-    return {
-      kind: 'none',
-      required: false,
-      title: 'От вас ничего не требуется',
-      description: 'Заявка отменена. Если товар всё ещё нужен, создайте новую заявку.',
-    };
-  }
-  if (stage === 'received' || stage === 'matching') {
-    return {
-      kind: 'none',
-      required: false,
-      title: 'От вас пока ничего не требуется',
-      description:
-        'Мы подбираем товары и фиксируем сроки. Обычно это занимает до одного рабочего дня — о результате напишем на почту из реквизитов.',
-    };
-  }
-  if (stage === 'confirmed') {
-    return {
-      kind: 'none',
-      required: false,
-      title: 'От вас ничего не требуется',
-      description: 'Оплата получена, заказ собирается и готовится к отгрузке.',
-    };
-  }
-  if (stage === 'shipped') {
-    return {
-      kind: 'none',
-      required: false,
-      title: 'От вас ничего не требуется',
-      description: 'Заказ отгружен и едет к вам.',
-    };
-  }
-  return {
-    kind: 'none',
-    required: false,
-    title: 'От вас ничего не требуется',
-    description: 'Заказ доставлен, заявка закрыта.',
-  };
-}
-
-function buildInvoice(
-  record: OrderRecord,
-  stage: ProcessingStage,
-  payment: PaymentState,
-  matchedCount: number,
-): InvoiceView {
-  const available = payment !== 'not_issued' && matchedCount > 0;
-  const preliminary = payment === 'provisional';
-  return {
-    number: record.invoice.number,
-    title: `Счёт №${record.invoice.number}`,
-    statusTitle: PAYMENT_META[payment].title,
-    isTraining: record.invoice.isTraining,
-    note: record.invoice.note ?? null,
-    preliminary,
-    available,
-    path: available ? `/api/orders/${record.number}/invoice.pdf` : null,
-    unavailableReason: available ? null : 'Счёт появится, когда мы подберём товары и зафиксируем цены.',
-  };
+  return [...entries]
+    .reverse()
+    .map((event, index) => ({
+      id: `${event.at}-${index}`,
+      icon: event.icon,
+      iso: event.at,
+      when: formatWhen(event.at),
+      who: event.who,
+      title: event.title,
+      message: event.message,
+    }));
 }
 
 export interface BuildOrderViewInput {
   record: OrderRecord;
-  stage: ProcessingStage;
-  payment: PaymentState;
+  stage: Stage;
   createdAt: string;
-  events: OrderEventRecord[];
+  events?: OrderEventRecord[];
 }
 
-/** Единственное место, где сырые данные превращаются в то, что видит покупатель. */
+/** Единственное место, где данные заявки превращаются в то, что видит покупатель. */
 export function buildOrderView(input: BuildOrderViewInput): OrderView {
-  const { record, stage, payment, createdAt, events } = input;
-  const items = buildItems(record);
-  const totals = buildTotals(record, items);
-  const processing = buildProcessing(stage, payment, items);
-  const paymentView = buildPayment(payment);
-  const action = buildAction(stage, payment, record.invoice.number);
-  const invoice = buildInvoice(record, stage, payment, totals.matchedCount);
-  const preset = presetByState(stage, payment, totals.matchedCount);
+  const { record, stage, createdAt } = input;
+  const meta = STAGE_META[stage];
+  const stageIndex = STAGES.indexOf(stage);
+  const matchedCount = meta.matchedCount;
+  const items = buildItems(record, stageIndex, matchedCount);
+  const batches = buildBatches(items, stageIndex);
+  const matchedItems = items.filter((item) => item.matched);
+  const totalKopecks = matchedItems.reduce((sum, item) => sum + (item.lineTotalKopecks ?? 0), 0);
+  const pendingCount = items.filter((item) => !item.matched).length;
+  const route = buildRoute(stageIndex);
+  const event = SCENARIO_EVENTS[stageIndex]!;
+
+  const countLabel =
+    stageIndex === 0
+      ? '10 позиций'
+      : stageIndex > 3
+        ? `10 позиций · ${items.reduce((sum, item) => sum + item.quantity, 0)} шт.`
+        : `Подобрано ${matchedCount} из 10`;
+
+  const invoiceVersion: 1 | 2 | 3 = stageIndex < 3 ? 1 : stageIndex === 3 ? 2 : 3;
+  const invoiceAvailable = matchedCount > 0;
 
   return {
     number: record.number,
+    createdAtIso: createdAt,
     createdAtLabel: formatDateLong(createdAt),
-    payer: record.payer,
+    stage,
+    stageIndex,
+    badge: meta.title,
+    badgeAttention: stageIndex === 2,
+    progressTitle: stageIndex === 9 ? 'Заказ доставлен' : 'Ход заявки',
+    route,
+    mobileStage: {
+      title: stageIndex === 7 ? 'Собираем вторую поставку' : meta.title,
+      stamp: formatWhen(event.at),
+      iso: event.at,
+    },
+    history: buildHistory(stageIndex),
     items,
-    totals,
-    processing,
-    payment: paymentView,
-    action,
-    invoice,
-    events,
+    batches,
+    matchedCount,
+    pendingCount,
+    totalKopecks,
+    totalLabel: formatMoney(totalKopecks),
+    summaryLabel: meta.summaryLabel,
+    amountLabel: matchedCount > 0 ? formatMoney(totalKopecks) : 'В расчёте',
+    countLabel,
+    shippingEta: longestEta(record.items, matchedCount),
+    info: STAGE_INFO[stageIndex] ?? '',
+    action: { visible: stageIndex === 3, label: 'Подтвердить предложение' },
+    notice:
+      stageIndex === 2
+        ? {
+            visible: true,
+            title: 'Позиция 10',
+            text: 'Подойдёт тройник DN160/110, 45°?',
+            itemId: 10,
+          }
+        : null,
+    invoice: {
+      number: record.invoice.number,
+      kind: meta.invoiceKind,
+      version: invoiceVersion,
+      available: invoiceAvailable,
+      path: invoiceAvailable ? `/api/orders/${record.number}/invoice.pdf` : null,
+      downloadName: `DEMO-853933-v${invoiceVersion}.pdf`,
+      fileLabel: `${meta.invoiceKind} · PDF`,
+    },
+    payment: {
+      state: meta.payment,
+      title: PAYMENT_META[meta.payment].title,
+      short: PAYMENT_META[meta.payment].short,
+      description: PAYMENT_META[meta.payment].description,
+    },
+    payer: record.payer,
     demo: {
-      presets: DEMO_PRESETS,
-      currentKey: preset?.key ?? null,
+      scenarios: SCENARIO_EVENTS.map((event, index) => ({ index, title: event.title })),
     },
   };
 }
 
-export { formatKopecks };
+export { formatMoney, countMatched, countPending };

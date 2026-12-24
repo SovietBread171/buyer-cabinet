@@ -1,14 +1,15 @@
 import type { Metadata, Viewport } from 'next';
-import './globals.css';
+import './style.css';
 
 export const metadata: Metadata = {
-  title: 'Заявка №853933 — кабинет покупателя',
+  title: 'Заявка № 853933',
   description:
-    'Прототип кабинета покупателя: статус обработки заявки, подобранные товары, итог и счёт. Учебные данные.',
+    'Кабинет покупателя: ход заявки, товары, итог и счёт. Учебные данные, документы не предназначены для оплаты.',
+  icons: [{ url: '/favicon.svg', type: 'image/svg+xml' }],
 };
 
 export const viewport: Viewport = {
-  themeColor: '#ffffff',
+  themeColor: '#122b3d',
   width: 'device-width',
   initialScale: 1,
 };

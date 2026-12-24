@@ -26,7 +26,6 @@ CREATE TABLE IF NOT EXISTS orders (
   invoice_is_training   INTEGER NOT NULL DEFAULT 1,
   invoice_note          TEXT,
   stage                 TEXT NOT NULL,
-  payment_state         TEXT NOT NULL,
   created_at            TEXT NOT NULL,
   updated_at            TEXT NOT NULL
 );
@@ -51,16 +50,6 @@ CREATE TABLE IF NOT EXISTS order_items (
   PRIMARY KEY (order_number, id)
 );
 
-CREATE TABLE IF NOT EXISTS order_events (
-  id           INTEGER PRIMARY KEY AUTOINCREMENT,
-  order_number TEXT NOT NULL REFERENCES orders(number) ON DELETE CASCADE,
-  at           TEXT NOT NULL,
-  kind         TEXT NOT NULL,
-  title        TEXT NOT NULL,
-  description  TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_events_order ON order_events (order_number, at);
 `;
 
 export function openDb(dbPath: string = config.dbPath): Db {

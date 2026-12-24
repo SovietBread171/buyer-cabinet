@@ -43,3 +43,26 @@ export function lineTotalKopecks(quantity: number, unitPriceKopecks: number): nu
   }
   return quantity * unitPriceKopecks;
 }
+
+/**
+ * Сумма для интерфейса: «131 786 ₽». Разряды разделяются неразрывным пробелом
+ * вручную, чтобы сервер и браузер выдавали одинаковую строку (Intl в разных
+ * окружениях использует разные пробелы, и разметка «плывёт» при гидратации).
+ */
+export function formatMoney(kopecks: number): string {
+  if (!Number.isInteger(kopecks)) {
+    throw new TypeError(`Ожидались целые копейки, получено: ${kopecks}`);
+  }
+  const negative = kopecks < 0;
+  const abs = Math.abs(kopecks);
+  const rubles = Math.floor(abs / 100);
+  const rest = abs % 100;
+  const grouped = String(rubles).replace(/\B(?=(\d{3})+(?!\d))/g, '\u00a0');
+  const body = rest === 0 ? grouped : `${grouped},${String(rest).padStart(2, '0')}`;
+  return `${negative ? '−' : ''}${body}\u00a0₽`;
+}
+
+/** То же без знака валюты: «131 786». */
+export function formatAmount(kopecks: number): string {
+  return formatMoney(kopecks).replace('\u00a0₽', '').replace(' ₽', '');
+}

@@ -269,11 +269,11 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
     drawRule(doc, separatorY);
 
     let rowBaseline: number = LAYOUT.rows.firstBaseline;
-    const matched = view.items.filter((item) => item.status === 'matched');
-    const pending = view.items.filter((item) => item.status === 'pending');
+    const matched = view.items.filter((item) => item.matched);
+    const pending = view.items.filter((item) => !item.matched);
 
     matched.forEach((item, index) => {
-      const name = item.supplier?.name ?? item.clientName;
+      const name = item.name;
       const nameLines = wrapText(doc, name, 'regular', 8, COLUMNS.nameWidth);
 
       // Строка не помещается — переносим таблицу на следующую страницу.
@@ -303,7 +303,7 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
         size: 8,
         color: COLORS.body,
       });
-      drawText(doc, `${item.quantity} ${item.unit}`, {
+      drawText(doc, item.quantityLabel, {
         x: COLUMNS.quantity,
         baseline: rowBaseline,
         font: 'regular',
@@ -333,7 +333,7 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
 
     // --- Итог ---
     let cursor = separatorY + LAYOUT.totalGap;
-    drawText(doc, `Итого к оплате: ${formatKopecksPlain(view.totals.totalKopecks)} руб.`, {
+    drawText(doc, `Итого к оплате: ${formatKopecksPlain(view.totalKopecks)} руб.`, {
       x: LAYOUT.textLeft,
       baseline: cursor,
       font: 'bold',
@@ -359,7 +359,7 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       const pendingText = pending
         .map(
           (item) =>
-            `Позиция ${item.id}: ${item.clientName}, ${item.quantity} ${item.unit} - ожидает подбора, в счёт и итог не включена.`,
+            `Позиция ${item.id}: ${item.request}, ${item.quantityLabel} - ожидает подбора, в счёт и итог не включена.`,
         )
         .join(' ');
       cursor = drawParagraph(doc, pendingText, {

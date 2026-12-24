@@ -1,16 +1,16 @@
 import cors from '@fastify/cors';
 import Fastify, { type FastifyError, type FastifyInstance } from 'fastify';
 import { z } from 'zod';
-import { buildOrderView, findDemoPreset, type OrderView } from '@buyer-cabinet/shared';
+import { STAGES, buildOrderView, type OrderView, type Stage } from '@buyer-cabinet/shared';
 import { config } from './config';
 import { openDb, type Db } from './db';
 import { renderInvoicePdf } from './invoice';
-import { applyPreset, loadOrder, seedOrder } from './store';
+import { applyStage, loadOrder, seedOrder } from './store';
 
 const ORDER_NUMBER_PATTERN = /^\d{4,12}$/;
 
-const demoStateBody = z.object({
-  preset: z.string().min(1).max(64),
+const demoStageBody = z.object({
+  stage: z.string().min(1).max(64),
 });
 
 export interface AppOptions {
@@ -24,9 +24,7 @@ function buildView(db: Db, number: string): OrderView | null {
   return buildOrderView({
     record: loaded.record,
     stage: loaded.stage,
-    payment: loaded.payment,
     createdAt: loaded.createdAt,
-    events: loaded.events,
   });
 }
 
@@ -80,12 +78,13 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
       if (!view.invoice.available) {
         return reply.code(409).send({
           error: 'invoice_not_available',
-          message: view.invoice.unavailableReason ?? 'Счёт ещё не сформирован',
+          message: 'Счёт появится, когда мы подберём товары и зафиксируем цены',
         });
       }
 
       const pdf = await renderInvoicePdf(view);
-      const filename = `invoice-${view.invoice.number}.pdf`;
+      // Имя файла соответствует версии счёта: предварительный, полный, окончательный.
+      const filename = `${view.invoice.number}-v${view.invoice.version}.pdf`;
       const disposition = request.query.inline ? 'inline' : 'attachment';
 
       return reply
@@ -98,8 +97,8 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
   );
 
   /**
-   * Переключение демонстрационного состояния.
-   * Только для прототипа: в продукте статусы меняет сотрудник в учётной системе,
+   * Переключение демо-этапа заявки.
+   * Только для прототипа: в продукте этапы двигает учётная система,
    * а такая ручка была бы закрыта правами доступа.
    */
   app.post<{ Params: { number: string } }>(
@@ -119,14 +118,14 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
       }
 
-      const parsed = demoStateBody.safeParse(request.body);
+      const parsed = demoStageBody.safeParse(request.body);
       if (!parsed.success) {
-        return reply.code(400).send({ error: 'bad_request', message: 'Ожидается { preset: string }' });
+        return reply.code(400).send({ error: 'bad_request', message: 'Ожидается { stage: string }' });
       }
 
-      const preset = findDemoPreset(parsed.data.preset);
-      if (!preset) {
-        return reply.code(404).send({ error: 'unknown_preset', message: 'Неизвестное демо-состояние' });
+      const stage = parsed.data.stage as Stage;
+      if (!STAGES.includes(stage)) {
+        return reply.code(404).send({ error: 'unknown_stage', message: 'Неизвестный этап заявки' });
       }
 
       const existing = loadOrder(db, number);
@@ -134,9 +133,9 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
 
-      applyPreset(db, number, preset);
+      applyStage(db, number, stage);
       const view = buildView(db, number);
-      return reply.header('Cache-Control', 'no-store').send({ applied: preset.key, order: view });
+      return reply.header('Cache-Control', 'no-store').send({ applied: stage, order: view });
     },
   );
 

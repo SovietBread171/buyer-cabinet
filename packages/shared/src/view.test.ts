@@ -1,21 +1,24 @@
 import { describe, expect, it } from 'vitest';
 import orderFixture from '../../../materials/order.json';
-import { lineTotalKopecks } from './money';
+import { formatMoney, lineTotalKopecks } from './money';
+import { SCENARIO_BATCHES, SCENARIO_EVENTS, SCENARIO_REPLY } from './scenario';
 import type { OrderRecord } from './types';
-import { buildOrderView } from './view';
+import { buildOrderView, formatDateLong, formatWhen } from './view';
 
-const CREATED_AT = '2026-12-24T06:12:00.000Z';
+const CREATED_AT = '2026-12-24T13:06:00+03:00';
 
 /** Учебные данные как есть: 9 позиций подобраны, одна ожидает подбора. */
 function baseRecord(): OrderRecord {
   return structuredClone(orderFixture) as unknown as OrderRecord;
 }
 
-/** Тот же заказ, но все 10 позиций подобраны (цена 10-й — демонстрационная). */
+/**
+ * Заявка с подобранной десятой позицией — так её отдаёт API на этапах
+ * с полностью подобранным составом (цена 10-й позиции условная, DEMO-010).
+ */
 function fullyMatchedRecord(): OrderRecord {
   const record = baseRecord();
-  const pending = record.items.find((item) => item.id === 10);
-  if (!pending) throw new Error('В учебных данных нет позиции 10');
+  const pending = record.items.find((item) => item.id === 10)!;
   pending.supplierName = 'Тройник ПВХ для наружной канализации DN160/110, 45°';
   pending.supplierSku = 'DEMO-010';
   pending.unitPriceKopecks = 124000;
@@ -26,7 +29,7 @@ function fullyMatchedRecord(): OrderRecord {
 }
 
 describe('данные учебной заявки', () => {
-  it('сумма по подобранным позициям равна 131 786,00 ₽', () => {
+  it('сумма по подобранным позициям равна 131 786 ₽', () => {
     const record = baseRecord();
     const total = record.items
       .filter((item) => item.status === 'matched')
@@ -42,156 +45,224 @@ describe('данные учебной заявки', () => {
     }
   });
 
-  it('у неподобранной позиции нет цены и она не попадает в итог', () => {
-    const view = buildOrderView({
-      record: baseRecord(),
-      stage: 'matching',
-      payment: 'provisional',
-      createdAt: CREATED_AT,
-      events: [],
-    });
-    const pending = view.items.find((item) => item.id === 10)!;
-    expect(pending.status).toBe('pending');
-    expect(pending.supplier).toBeNull();
-    expect(pending.unitPriceKopecks).toBeNull();
-    expect(pending.lineTotalKopecks).toBeNull();
-    expect(view.totals.totalKopecks).toBe(13178600);
+  it('всего 106 штук по 10 позициям', () => {
+    const total = baseRecord().items.reduce((sum, item) => sum + item.quantity, 0);
+    expect(total).toBe(106);
   });
 });
 
-describe('представление заявки для покупателя', () => {
-  it('базовое состояние: 9 из 10, предварительный счёт, действий не требуется', () => {
-    const view = buildOrderView({
-      record: baseRecord(),
-      stage: 'matching',
-      payment: 'provisional',
-      createdAt: CREATED_AT,
-      events: [],
-    });
+describe('состояние «подбираем товары» — 9 из 10', () => {
+  const view = buildOrderView({ record: baseRecord(), stage: 'matching', createdAt: CREATED_AT });
 
-    expect(view.number).toBe('853933');
-    expect(view.totals.matchedCount).toBe(9);
-    expect(view.totals.pendingCount).toBe(1);
-    expect(view.totals.totalKopecks).toBe(13178600);
-    expect(view.totals.isFinal).toBe(false);
-    expect(view.totals.caption).toBe('Итог по 9 позициям из 10');
-    expect(view.totals.pendingNote).toContain('Тройник DN160/110 45°');
-    expect(view.totals.changeNote).toContain('Итог ещё изменится');
-    expect(view.totals.shippingEta).toBe('5-7 рабочих дней после оплаты');
-    expect(view.totals.shippingNote).not.toBeNull();
+  it('итог считается только по подобранным позициям', () => {
+    expect(view.matchedCount).toBe(9);
+    expect(view.pendingCount).toBe(1);
+    expect(view.totalKopecks).toBe(13178600);
+    expect(view.totalLabel).toBe('131\u00a0786\u00a0₽');
+    expect(view.summaryLabel).toBe('За 9 позиций');
+    expect(view.amountLabel).toBe('131\u00a0786\u00a0₽');
+    expect(view.countLabel).toBe('Подобрано 9 из 10');
+  });
 
-    expect(view.action.kind).toBe('none');
-    expect(view.action.required).toBe(false);
+  it('неподобранная позиция показана как «в подборе», без цены', () => {
+    const pending = view.items.find((item) => item.id === 10)!;
+    expect(pending.matched).toBe(false);
+    expect(pending.name).toBe('Тройник DN160/110 45°');
+    expect(pending.positionLabel).toBe('Позиция 10');
+    expect(pending.priceLabel).toBe('—');
+    expect(pending.totalLabel).toBe('—');
+    expect(pending.deliveryValue).toBe('Уточняется');
+    expect(pending.smallLabel).toBe('В подборе');
+  });
 
-    expect(view.payment.state).toBe('provisional');
-    expect(view.payment.isPreliminary).toBe(true);
+  it('подобранная позиция показывает товар поставщика, запрос и артикул', () => {
+    const first = view.items[0]!;
+    expect(first.name).toBe('Труба ПВХ Sinikon DN110×3,2 SN4, 3000 мм');
+    expect(first.request).toBe('Труба НПВХ для наружной канализации SN4 Ду110, 3 м');
+    expect(first.smallLabel).toBe('Запрос · Труба НПВХ для наружной канализации SN4 Ду110, 3 м');
+    expect(first.positionLabel).toBe('DEMO-001');
+    expect(first.priceLabel).toBe('2\u00a0038\u00a0₽');
+    expect(first.totalLabel).toBe('16\u00a0304\u00a0₽');
+  });
+
+  it('позиции разложены по двум поставкам согласно срокам отгрузки', () => {
+    expect(view.items.slice(0, 7).every((item) => item.batchIndex === 0)).toBe(true);
+    expect(view.items.slice(7).every((item) => item.batchIndex === 1)).toBe(true);
+    expect(view.batches.map((batch) => batch.day)).toEqual(['30 декабря', '12 января']);
+    expect(view.batches.map((batch) => batch.state)).toEqual(['По плану', 'По плану']);
+    expect(view.batches[0]!.dayLong).toBe('30 декабря 2026');
+    expect(view.batches[1]!.dayLong).toBe('12 января 2027');
+  });
+
+  it('маршрут: пройдено — заявка и подбор, дальше согласование', () => {
+    expect(view.route.map((step) => step.label)).toEqual([
+      'Заявка',
+      'Подбор',
+      'Согласование',
+      'Оплата',
+      'Сборка №1',
+      '1-я поставка',
+      '2-я поставка',
+      'Получено',
+    ]);
+    expect(view.route.map((step) => step.state)).toEqual([
+      'passed',
+      'present',
+      'future',
+      'future',
+      'future',
+      'future',
+      'future',
+      'future',
+    ]);
+    expect(view.route[0]!.stamp).toBe('24 дек · 13:06');
+    expect(view.route[1]!.stamp).toBe('Сейчас');
+    expect(view.route[5]!.stamp).toBe('План · 30 дек');
+    expect(view.route[6]!.stamp).toBe('План · 12 янв');
+  });
+
+  it('хронология содержит два события и не содержит будущих', () => {
+    expect(view.history).toHaveLength(2);
+    expect(view.history[0]!.title).toBe('Подбираем товары');
+    expect(view.history[1]!.title).toBe('Заявка получена');
+  });
+
+  it('счёт предварительный, покупателю ничего не нужно делать', () => {
+    expect(view.invoice.kind).toBe('Предварительный');
+    expect(view.invoice.version).toBe(1);
+    expect(view.invoice.downloadName).toBe('DEMO-853933-v1.pdf');
     expect(view.invoice.available).toBe(true);
-    expect(view.invoice.preliminary).toBe(true);
-    expect(view.invoice.path).toBe('/api/orders/853933/invoice.pdf');
+    expect(view.action.visible).toBe(false);
+    expect(view.notice).toBeNull();
+    expect(view.payment.state).toBe('provisional');
+  });
+});
 
-    expect(view.processing.stage).toBe('matching');
-    expect(view.processing.steps.map((step) => step.state)).toEqual([
-      'done',
-      'current',
-      'todo',
-      'todo',
-      'todo',
-      'todo',
-    ]);
-    expect(view.demo.currentKey).toBe('matching');
+describe('этап уточнения', () => {
+  const view = buildOrderView({ record: baseRecord(), stage: 'clarification', createdAt: CREATED_AT });
+
+  it('просит решение по позиции 10 и подсвечивает бейдж', () => {
+    expect(view.badgeAttention).toBe(true);
+    expect(view.notice).toEqual({
+      visible: true,
+      title: 'Позиция 10',
+      text: 'Подойдёт тройник DN160/110, 45°?',
+      itemId: 10,
+    });
+    const pending = view.items.find((item) => item.id === 10)!;
+    expect(pending.smallLabel).toBe('Требуется уточнение');
+    expect(pending.clarifying).toBe(true);
   });
 
-  it('предложение готово: 10 из 10, итог окончательный, требуется подтверждение', () => {
-    const view = buildOrderView({
-      record: fullyMatchedRecord(),
-      stage: 'offer_ready',
-      payment: 'awaiting_payment',
-      createdAt: CREATED_AT,
-      events: [],
-    });
+  it('в маршруте появляется этап «Уточнение»', () => {
+    expect(view.route.map((step) => step.label)).toContain('Уточнение');
+    expect(view.route[2]!.state).toBe('present');
+  });
+});
 
-    expect(view.totals.matchedCount).toBe(10);
-    expect(view.totals.pendingCount).toBe(0);
-    expect(view.totals.totalKopecks).toBe(13674600);
-    expect(view.totals.isFinal).toBe(true);
-    expect(view.totals.pendingNote).toBeNull();
-    expect(view.totals.changeNote).toBeNull();
-    expect(view.action.kind).toBe('confirm');
-    expect(view.action.required).toBe(true);
-    expect(view.invoice.preliminary).toBe(false);
-    // Сроки по позициям разные, поэтому показываем ориентир по самому длинному.
-    expect(view.totals.shippingEta).toBe('5-7 рабочих дней после оплаты');
-    expect(view.totals.shippingNote).toContain('самый длинный');
+describe('предложение готово — все 10 позиций', () => {
+  const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'offer_ready', createdAt: CREATED_AT });
+
+  it('итог 136 746 ₽ и кнопка подтверждения', () => {
+    expect(view.matchedCount).toBe(10);
+    expect(view.pendingCount).toBe(0);
+    expect(view.totalKopecks).toBe(13674600);
+    expect(view.totalLabel).toBe('136\u00a0746\u00a0₽');
+    expect(view.action.visible).toBe(true);
+    expect(view.action.label).toBe('Подтвердить предложение');
+    expect(view.invoice.kind).toBe('Предварительный');
+    expect(view.invoice.version).toBe(2);
   });
 
-  it('оплата ожидается только после подтверждения и только по окончательному счёту', () => {
-    const view = buildOrderView({
-      record: fullyMatchedRecord(),
-      stage: 'confirmed',
-      payment: 'awaiting_payment',
-      createdAt: CREATED_AT,
-      events: [],
-    });
-    expect(view.action.kind).toBe('pay');
-    expect(view.action.description).toContain('DEMO-853933');
-    expect(view.processing.steps.map((step) => step.state)).toEqual([
-      'done',
-      'done',
-      'done',
-      'current',
-      'todo',
-      'todo',
-    ]);
+  it('в хронологии появляется ответ покупателя', () => {
+    expect(view.history).toHaveLength(5);
+    const reply = view.history.find((entry) => entry.title === SCENARIO_REPLY.title);
+    expect(reply).toBeDefined();
+  });
+});
+
+describe('оплата и поставки', () => {
+  it('«Ожидает оплаты»: счёт окончательный, но ещё не оплачен', () => {
+    const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'awaiting_payment', createdAt: CREATED_AT });
+    expect(view.invoice.kind).toBe('Окончательный');
+    expect(view.invoice.version).toBe(3);
+    expect(view.payment.state).toBe('awaiting_payment');
+    expect(view.summaryLabel).toBe('Итого');
   });
 
-  it('после оплаты покупателю ничего не нужно делать', () => {
-    const view = buildOrderView({
-      record: fullyMatchedRecord(),
-      stage: 'confirmed',
-      payment: 'paid',
-      createdAt: CREATED_AT,
-      events: [],
-    });
-    expect(view.action.required).toBe(false);
+  it('«Заказ собирают»: оплачено, первая поставка на сборке', () => {
+    const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'assembly', createdAt: CREATED_AT });
+    expect(view.summaryLabel).toBe('Оплачено');
     expect(view.payment.state).toBe('paid');
+    expect(view.invoice.kind).toBe('Оплачен');
+    expect(view.invoice.version).toBe(3);
+    expect(view.batches.map((batch) => batch.state)).toEqual(['На сборке', 'По плану']);
+    expect(view.countLabel).toBe('10 позиций · 106 шт.');
   });
 
-  it('в состоянии «заявка получена» счёта ещё нет', () => {
-    const record = baseRecord();
-    for (const item of record.items) {
-      item.status = 'pending';
-      item.supplierName = null;
-      item.supplierSku = null;
-      item.unitPriceKopecks = null;
-      item.lineTotalKopecks = null;
-      item.shippingEta = null;
-    }
-    const view = buildOrderView({
-      record,
-      stage: 'received',
-      payment: 'not_issued',
-      createdAt: CREATED_AT,
-      events: [],
-    });
-    expect(view.totals.totalKopecks).toBe(0);
-    expect(view.totals.isFinal).toBe(false);
+  it('первая поставка в пути, вторая ещё по плану', () => {
+    const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'transit_1', createdAt: CREATED_AT });
+    expect(view.batches.map((batch) => batch.state)).toEqual(['В пути', 'По плану']);
+    expect(view.route[6]!.stamp).toBe('В пути');
+  });
+
+  it('первая поставка получена: у её позиций подпись «Доставлено»', () => {
+    const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'delivered_1', createdAt: CREATED_AT });
+    expect(view.batches.map((batch) => batch.state)).toEqual(['Получено', 'На сборке']);
+    expect(view.items[0]!.deliveryLabel).toBe('Доставлено');
+    expect(view.items[9]!.deliveryLabel).toBe('Доставка');
+    // На этом этапе появляется вторая сборка.
+    expect(view.route.map((step) => step.label)).toContain('Сборка №2');
+    expect(view.mobileStage.title).toBe('Собираем вторую поставку');
+  });
+
+  it('доставлено: все этапы пройдены, заголовок «Заказ доставлен»', () => {
+    const view = buildOrderView({ record: fullyMatchedRecord(), stage: 'delivered', createdAt: CREATED_AT });
+    expect(view.progressTitle).toBe('Заказ доставлен');
+    expect(view.route.every((step) => step.state === 'passed')).toBe(true);
+    expect(view.batches.map((batch) => batch.state)).toEqual(['Получено', 'Получено']);
+    expect(view.route).toHaveLength(10);
+  });
+});
+
+describe('состояние «заявка получена»', () => {
+  const view = buildOrderView({ record: baseRecord(), stage: 'received', createdAt: CREATED_AT });
+
+  it('ничего не подобрано, счёта нет', () => {
+    expect(view.matchedCount).toBe(0);
+    expect(view.totalKopecks).toBe(0);
+    expect(view.amountLabel).toBe('В расчёте');
+    expect(view.countLabel).toBe('10 позиций');
     expect(view.invoice.available).toBe(false);
-    expect(view.invoice.path).toBeNull();
-    expect(view.invoice.unavailableReason).not.toBeNull();
-    expect(view.action.kind).toBe('none');
+    expect(view.payment.state).toBe('not_issued');
+    expect(view.items.every((item) => !item.matched)).toBe(true);
   });
 
-  it('ветка уточнения показывает проблему как задачу покупателю, а не как ошибку', () => {
-    const view = buildOrderView({
-      record: baseRecord(),
-      stage: 'needs_clarification',
-      payment: 'provisional',
-      createdAt: CREATED_AT,
-      events: [],
-    });
-    expect(view.processing.branch).not.toBeNull();
-    expect(view.processing.branch?.title).toContain('позиции 10');
-    expect(view.action.kind).toBe('clarify');
-    expect(view.action.required).toBe(true);
+  it('у поставок нет плановой подписи, пока подбор не начат', () => {
+    expect(view.route[5]!.stamp).toBe('');
+    expect(view.route[6]!.stamp).toBe('');
+  });
+});
+
+describe('вспомогательные форматы', () => {
+  it('деньги без копеек и с неразрывным пробелом', () => {
+    expect(formatMoney(13178600)).toBe('131\u00a0786\u00a0₽');
+    expect(formatMoney(203800)).toBe('2\u00a0038\u00a0₽');
+    expect(formatMoney(90500)).toBe('905\u00a0₽');
+    expect(formatMoney(0)).toBe('0\u00a0₽');
+  });
+
+  it('время события и дата заявки', () => {
+    expect(formatWhen('2026-12-24T13:06')).toBe('24 дек · 13:06');
+    expect(formatDateLong('2026-12-24T13:06')).toBe('24 декабря 2026');
+    expect(formatDateLong(SCENARIO_BATCHES[1]!.iso)).toBe('12 января 2027');
+  });
+
+  it('демо-сценарий содержит 10 состояний', () => {
+    const view = buildOrderView({ record: baseRecord(), stage: 'matching', createdAt: CREATED_AT });
+    expect(view.demo.scenarios).toHaveLength(10);
+    expect(view.demo.scenarios.map((scenario) => scenario.title)).toEqual(
+      SCENARIO_EVENTS.map((event) => event.title),
+    );
   });
 });

@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { FastifyInstance } from 'fastify';
-import type { OrderView } from '@buyer-cabinet/shared';
+import { STAGES, type OrderView } from '@buyer-cabinet/shared';
 import { buildApp } from './app';
 import { openDb, type Db } from './db';
 
@@ -24,25 +24,34 @@ describe('API кабинета покупателя', () => {
     db.close();
   });
 
-  it('отдаёт заявку со статусами, позициями и итогом', async () => {
+  const move = async (stage: string) => {
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-state',
+      headers: { origin: 'http://localhost:3000' },
+      payload: { stage },
+    });
+    return response;
+  };
+
+  it('отдаёт заявку с этапом, позициями и итогом', async () => {
     const response = await app.inject({ method: 'GET', url: '/api/orders/853933' });
     expect(response.statusCode).toBe(200);
+    expect(response.headers['cache-control']).toBe('no-store');
 
     const view = response.json<OrderView>();
     expect(view.number).toBe('853933');
     expect(view.items).toHaveLength(10);
-    expect(view.totals.matchedCount).toBe(9);
-    expect(view.totals.pendingCount).toBe(1);
-    expect(view.totals.totalKopecks).toBe(13178600);
-    expect(view.processing.stage).toBe('matching');
+    expect(view.stage).toBe('matching');
+    expect(view.matchedCount).toBe(9);
+    expect(view.pendingCount).toBe(1);
+    expect(view.totalKopecks).toBe(13178600);
     expect(view.payment.state).toBe('provisional');
-    expect(view.invoice.available).toBe(true);
 
     const pending = view.items.find((item) => item.id === 10)!;
-    expect(pending.supplier).toBeNull();
-    expect(pending.lineTotalKopecks).toBeNull();
-
-    expect(response.headers['cache-control']).toBe('no-store');
+    expect(pending.matched).toBe(false);
+    expect(pending.priceLabel).toBe('—');
+    expect(pending.totalLabel).toBe('—');
   });
 
   it('отдаёт 404 на несуществующую заявку и 400 на некорректный номер', async () => {
@@ -59,7 +68,7 @@ describe('API кабинета покупателя', () => {
     expect(response.statusCode).toBe(200);
     expect(response.headers['content-type']).toBe('application/pdf');
     expect(response.headers['content-disposition']).toBe(
-      'attachment; filename="invoice-DEMO-853933.pdf"',
+      'attachment; filename="DEMO-853933-v1.pdf"',
     );
     expect(response.rawPayload.subarray(0, 5).toString()).toBe('%PDF-');
     expect(response.rawPayload.byteLength).toBeGreaterThan(10_000);
@@ -74,27 +83,23 @@ describe('API кабинета покупателя', () => {
     expect(response.headers['content-disposition']).toContain('inline');
   });
 
-  it('переключает демо-состояния и не теряет данные при возврате', async () => {
-    const move = async (preset: string) => {
-      const response = await app.inject({
-        method: 'POST',
-        url: '/api/orders/853933/demo-state',
-        headers: { origin: 'http://localhost:3000' },
-        payload: { preset },
-      });
-      expect(response.statusCode).toBe(200);
-      return response.json<{ order: OrderView }>().order;
-    };
+  it('проходит все этапы маршрута и не теряет данные при возврате', async () => {
+    for (const stage of STAGES) {
+      const response = await move(stage);
+      expect(response.statusCode, stage).toBe(200);
+      const view = response.json<{ order: OrderView }>().order;
+      expect(view.stage, stage).toBe(stage);
+      expect(view.route.length, stage).toBeGreaterThanOrEqual(8);
+      expect(view.history.length, stage).toBeGreaterThanOrEqual(1);
+    }
 
-    const offerReady = await move('offer_ready');
-    expect(offerReady.processing.stage).toBe('offer_ready');
-    expect(offerReady.payment.state).toBe('awaiting_payment');
-    expect(offerReady.totals.matchedCount).toBe(10);
-    expect(offerReady.totals.totalKopecks).toBe(13674600);
-    expect(offerReady.action.kind).toBe('confirm');
+    const offerReady = (await move('offer_ready')).json<{ order: OrderView }>().order;
+    expect(offerReady.matchedCount).toBe(10);
+    expect(offerReady.totalKopecks).toBe(13674600);
+    expect(offerReady.action.visible).toBe(true);
 
-    const received = await move('received');
-    expect(received.totals.totalKopecks).toBe(0);
+    const received = (await move('received')).json<{ order: OrderView }>().order;
+    expect(received.totalKopecks).toBe(0);
     expect(received.invoice.available).toBe(false);
 
     // Счёт в состоянии «заявка получена» ещё не сформирован.
@@ -102,27 +107,22 @@ describe('API кабинета покупателя', () => {
     expect(invoice.statusCode).toBe(409);
 
     // Возврат к учебному состоянию восстанавливает цены и итог.
-    const back = await move('matching');
-    expect(back.totals.matchedCount).toBe(9);
-    expect(back.totals.totalKopecks).toBe(13178600);
+    const back = (await move('matching')).json<{ order: OrderView }>().order;
+    expect(back.matchedCount).toBe(9);
+    expect(back.totalKopecks).toBe(13178600);
     expect(back.items[0]!.unitPriceKopecks).toBe(203800);
   });
 
-  it('отклоняет переключение из неизвестного источника и на неизвестное состояние', async () => {
+  it('отклоняет переключение из неизвестного источника и на неизвестный этап', async () => {
     const foreign = await app.inject({
       method: 'POST',
       url: '/api/orders/853933/demo-state',
       headers: { origin: 'http://evil.example' },
-      payload: { preset: 'matching' },
+      payload: { stage: 'matching' },
     });
     expect(foreign.statusCode).toBe(403);
 
-    const unknown = await app.inject({
-      method: 'POST',
-      url: '/api/orders/853933/demo-state',
-      headers: { origin: 'http://localhost:3000' },
-      payload: { preset: 'nope' },
-    });
+    const unknown = await move('nope');
     expect(unknown.statusCode).toBe(404);
 
     const malformed = await app.inject({

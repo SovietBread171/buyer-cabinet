@@ -16,6 +16,18 @@ export interface OrderItemRecord {
   /** Срок отгрузки, если известен. */
   shippingEta: string | null;
   status: ItemStatus;
+
+  /**
+   * Подобранное предложение поставщика из учётной системы. Заполнено и для
+   * позиции, которая ещё «в подборе»: на странице позиции покупатель видит,
+   * что ему предлагают, и может согласовать замену.
+   */
+  offer?: {
+    supplierName: string | null;
+    supplierSku: string | null;
+    unitPriceKopecks: number | null;
+    shippingEta: string | null;
+  };
 }
 
 export interface PayerRecord {

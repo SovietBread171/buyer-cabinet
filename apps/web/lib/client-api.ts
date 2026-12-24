@@ -1,17 +1,27 @@
 'use client';
 
+import { STAGES, type OrderView, type Stage } from '@buyer-cabinet/shared';
 import { ORDER_NUMBER, PUBLIC_API_URL } from './config';
 
-/** Переключение демо-состояния заявки из браузера. */
-export async function applyDemoPreset(preset: string): Promise<void> {
+/** Этап по номеру сценария: порядок совпадает с демо-сценарием макета. */
+export function stageByIndex(index: number): Stage {
+  return STAGES[Math.max(0, Math.min(STAGES.length - 1, index))]!;
+}
+
+export function stageIndex(stage: Stage): number {
+  return STAGES.indexOf(stage);
+}
+
+/** Переводит заявку на нужный этап и возвращает новое представление. */
+export async function applyStage(stage: Stage): Promise<OrderView> {
   const response = await fetch(`${PUBLIC_API_URL}/api/orders/${ORDER_NUMBER}/demo-state`, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ preset }),
+    body: JSON.stringify({ stage }),
   });
 
   if (!response.ok) {
-    let message = `Не удалось переключить состояние (код ${response.status})`;
+    let message = `Не удалось перейти на этап «${stage}» (код ${response.status})`;
     try {
       const payload = (await response.json()) as { message?: string };
       if (payload.message) message = payload.message;
@@ -20,4 +30,12 @@ export async function applyDemoPreset(preset: string): Promise<void> {
     }
     throw new Error(message);
   }
+
+  const payload = (await response.json()) as { order: OrderView };
+  return payload.order;
+}
+
+/** Ссылка на PDF-счёт нужной версии. */
+export function invoiceUrl(path: string): string {
+  return `${PUBLIC_API_URL}${path}`;
 }

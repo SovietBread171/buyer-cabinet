@@ -3,10 +3,10 @@
  *   pnpm seed
  * Используется, если во время демонстрации заявка ушла в другое состояние.
  */
-import { DEFAULT_DEMO_PRESET } from '@buyer-cabinet/shared';
+import { DEFAULT_STAGE } from '@buyer-cabinet/shared';
 import { config } from './config';
 import { openDb } from './db';
-import { applyPreset, loadOrder, seedOrder } from './store';
+import { applyStage, loadOrder, seedOrder } from './store';
 import { readMaterialsOrder } from './seed-data';
 
 const db = openDb();
@@ -16,8 +16,8 @@ seedOrder(db);
 const loaded = loadOrder(db, number);
 if (!loaded) throw new Error('Не удалось создать заявку из учебных данных');
 
-applyPreset(db, number, DEFAULT_DEMO_PRESET);
+applyStage(db, number, DEFAULT_STAGE);
 console.log(
-  `Демо-данные готовы: заявка №${number}, состояние «${DEFAULT_DEMO_PRESET.title}», база ${config.dbPath}`,
+  `Демо-данные готовы: заявка №${number}, этап «${DEFAULT_STAGE}», база ${config.dbPath}`,
 );
 db.close();

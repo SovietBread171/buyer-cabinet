@@ -1,24 +1,31 @@
 import { expect, test, type Page } from '@playwright/test';
 
 /**
- * Проверяем ровно то, что просит задание: данные и суммы, состояние
- * неподобранной позиции, скачивание счёта, переключение статусов
- * и читаемость на телефоне.
+ * Сквозные проверки кабинета: данные и суммы, состояния маршрута, счёт,
+ * поиск, страница позиции, адаптив.
+ *
+ * Тесты идут по живому приложению и меняют этап заявки, поэтому запускать их
+ * нужно на локальной сборке, а не на публичном демо.
  */
 
-/** Неразрывные пробелы в числах: сравниваем текст после нормализации. */
+/** Неразрывные пробелы в суммах: сравниваем текст после нормализации. */
 function normalize(text: string): string {
   return text.replace(/\u00a0|\u202f/g, ' ').replace(/\s+/g, ' ').trim();
 }
 
-async function setDemoState(page: Page, preset: string): Promise<void> {
-  const response = await page.request.get(`/state/${preset}`, { maxRedirects: 0 });
-  expect(response.status(), `переход в состояние ${preset}`).toBe(307);
+async function setStage(page: Page, stage: string): Promise<void> {
+  const response = await page.request.get(`/state/${stage}`, { maxRedirects: 0 });
+  expect(response.status(), `переход на этап ${stage}`).toBe(307);
   await page.goto('/');
+  await page.waitForLoadState('networkidle');
+}
+
+async function bodyText(page: Page): Promise<string> {
+  return normalize(await page.locator('body').innerText());
 }
 
 test.beforeEach(async ({ page }) => {
-  await setDemoState(page, 'matching');
+  await setStage(page, 'matching');
 });
 
 test.afterAll(async ({ request }) => {
@@ -27,41 +34,81 @@ test.afterAll(async ({ request }) => {
 });
 
 test.describe('карточка заявки', () => {
-  test('показывает номер заявки, реквизиты и итог 131 786 ₽', async ({ page }) => {
-    await page.goto('/');
+  test('показывает номер, этап, реквизиты и итог 131 786 ₽', async ({ page }) => {
+    await expect(page.getByRole('heading', { name: /Заявка\s*№\s*853933/ })).toBeVisible();
+    await expect(page.locator('#badge')).toHaveText('Подбираем товары');
 
-    await expect(page.getByRole('heading', { name: /№ 853933/ })).toBeVisible();
-    await expect(page.getByText('ООО Учебный покупатель').first()).toBeVisible();
-    await expect(page.getByText('0000000000').first()).toBeVisible();
+    const text = await bodyText(page);
+    expect(text).toContain('131 786 ₽');
+    expect(text).toContain('За 9 позиций');
+    expect(text).toContain('Подобрано 9 из 10');
 
-    const body = normalize(await page.locator('body').innerText());
-    expect(body).toContain('131 786,00 ₽');
-    expect(body).toContain('Итог по 9 позициям из 10');
+    // Реквизиты плательщика — в диалоге по кнопке в шапке.
+    await page.click('#org');
+    const dialog = await normalize(await page.locator('dialog').innerText());
+    expect(dialog).toContain('ООО Учебный покупатель');
+    expect(dialog).toContain('0000000000');
+    expect(dialog).toContain('buyer@example.com');
   });
 
   test('неподобранная позиция не выглядит бесплатной или ошибочной', async ({ page }) => {
-    await page.goto('/');
+    const pending = page.locator('.item', { hasText: 'Тройник DN160/110 45°' });
+    await expect(pending).toBeVisible();
+    await expect(pending.locator('small')).toHaveText('В подборе');
+    await expect(pending.locator('code')).toHaveText('Позиция 10');
 
-    const pendingItem = page.getByText('Тройник DN160/110 45°').first();
-    await expect(pendingItem).toBeVisible();
-    await expect(page.getByText('Ожидает подбора').first()).toBeVisible();
+    const metrics = normalize(await pending.locator('.metrics').innerText());
+    expect(metrics).toContain('Уточняется');
+    expect(metrics).toContain('—');
 
-    // В итог она не входит — итог остаётся суммой девяти позиций.
-    const body = normalize(await page.locator('body').innerText());
-    expect(body).toContain('131 786,00 ₽');
-    expect(body).toContain('в итог не включена');
-    expect(body).toContain('Итог ещё изменится');
+    // Позиция лежит в отдельной группе «Дата уточняется» и не входит в итог.
+    const group = page.locator('.shipment', { hasText: 'Дата уточняется' });
+    await expect(group).toBeVisible();
+    expect(normalize(await bodyText(page))).toContain('За 9 позиций');
+  });
+
+  test('маршрут показывает пройденные этапы и прогноз поставок', async ({ page }) => {
+    const steps = page.locator('#steps li');
+    await expect(steps).toHaveCount(8);
+    await expect(steps.nth(0)).toHaveClass(/passed/);
+    await expect(steps.nth(1)).toHaveClass(/present/);
+    await expect(steps.nth(1)).toContainText('Сейчас');
+    await expect(steps.nth(5)).toContainText('План · 30 дек');
+    await expect(steps.nth(6)).toContainText('План · 12 янв');
+  });
+
+  test('история раскрывается и содержит события с ролями', async ({ page }) => {
+    await page.click('#toggleLog');
+    const history = page.locator('#history');
+    await expect(history).toBeVisible();
+    const text = normalize(await history.innerText());
+    expect(text).toContain('Заявка получена');
+    expect(text).toContain('Система');
+    expect(text).toContain('Подбираем товары');
+  });
+
+  test('поиск фильтрует позиции и пересчитывает сумму', async ({ page }) => {
+    await page.fill('#search', 'муфта');
+    await expect(page.locator('#matches')).toHaveText('Показано 1 из 10');
+    await expect(page.locator('#subtotal')).toContainText('По запросу');
+    await expect(page.locator('#subtotal')).toContainText('3 710 ₽');
+
+    await page.fill('#search', 'DEMO-009');
+    await expect(page.locator('#matches')).toHaveText('Показано 1 из 10');
+
+    await page.fill('#search', 'нет такого товара');
+    await expect(page.locator('#empty')).toBeVisible();
+    await page.click('#clear');
+    await expect(page.locator('#matches')).toHaveText('Показано 10 из 10');
   });
 
   test('кнопка скачивания отдаёт настоящий PDF-счёт', async ({ page }) => {
-    await page.goto('/');
-
     const [download] = await Promise.all([
       page.waitForEvent('download'),
-      page.getByRole('link', { name: 'Скачать счёт PDF' }).first().click(),
+      page.click('#download'),
     ]);
 
-    expect(download.suggestedFilename()).toBe('invoice-DEMO-853933.pdf');
+    expect(download.suggestedFilename()).toBe('DEMO-853933-v1.pdf');
 
     const stream = await download.createReadStream();
     const chunks: Buffer[] = [];
@@ -71,55 +118,130 @@ test.describe('карточка заявки', () => {
     expect(pdf.subarray(0, 5).toString()).toBe('%PDF-');
     expect(pdf.byteLength).toBeGreaterThan(10_000);
   });
+});
 
-  test('переключение демо-состояний меняет интерфейс', async ({ page }) => {
-    await page.goto('/');
+test.describe('состояния маршрута', () => {
+  test('уточнение: просит решение и показывает предложение по позиции 10', async ({ page }) => {
+    await setStage(page, 'clarification');
 
-    await page.getByRole('button', { name: /Демо-состояния/ }).click();
-    await page.getByRole('button', { name: /Предложение готово/ }).click();
+    await expect(page.locator('#badge')).toHaveText('Нужно уточнение');
+    await expect(page.locator('#badge')).toHaveClass(/attention/);
+    await expect(page.locator('#notice')).toContainText('Подойдёт тройник DN160/110, 45°?');
 
-    await expect(page.getByText('Подтвердите предложение').first()).toBeVisible();
-    const body = normalize(await page.locator('body').innerText());
-    expect(body).toContain('Итог по 10 позициям');
-    expect(body).toContain('136 746,00 ₽');
-    expect(body).toContain('Все позиции подобраны — итог окончательный');
+    await page.click('#clarify');
+    await expect(page).toHaveURL(/#item-10$/);
+    const page10 = normalize(await page.locator('#product').innerText());
+    expect(page10).toContain('Позиция 10 из 10');
+    expect(page10).toContain('1 240 ₽');
+    expect(page10).toContain('4 960 ₽');
+    await expect(page.locator('#agree')).toHaveText('Согласовать тройник');
   });
 
-  test('в состоянии «заявка получена» счёта ещё нет', async ({ page }) => {
-    await setDemoState(page, 'received');
+  test('предложение готово: кнопка подтверждения и полный итог', async ({ page }) => {
+    await setStage(page, 'offer_ready');
 
-    await expect(page.getByText('Счёт ещё не сформирован')).toBeVisible();
-    await expect(page.getByRole('link', { name: 'Скачать счёт PDF' })).toHaveCount(0);
+    await expect(page.locator('#action')).toBeVisible();
+    await expect(page.locator('#action')).toHaveText('Подтвердить предложение');
+    const text = await bodyText(page);
+    expect(text).toContain('136 746 ₽');
+    expect(text).toContain('Итого');
+
+    // Подтверждение переводит заявку на этап оплаты.
+    await page.click('#action');
+    await expect(page.locator('#dialogTitle')).toHaveText('Подтвердить предложение?');
+    await page.click('#yes');
+    await expect(page.locator('#badge')).toHaveText('Ожидает оплаты');
+    expect(await bodyText(page)).toContain('Сборка начнётся после оплаты');
   });
 
-  test('прямая ссылка на состояние открывает нужный статус', async ({ page }) => {
-    await page.goto('/state/paid');
+  test('заявка получена: счёта ещё нет, итог в расчёте', async ({ page }) => {
+    await setStage(page, 'received');
 
-    await expect(page.getByText('От вас ничего не требуется').first()).toBeVisible();
-    await expect(page.getByText('Оплачено').first()).toBeVisible();
+    await expect(page.locator('#badge')).toHaveText('Заявка получена');
+    await expect(page.locator('#amount')).toHaveText('В расчёте');
+    await expect(page.locator('#doc')).toBeHidden();
+    await expect(page.locator('#count')).toHaveText('10 позиций');
+    await expect(page.locator('#steps li')).toHaveCount(8);
+  });
+
+  test('оплачено: первая поставка на сборке, счёт окончательный', async ({ page }) => {
+    await setStage(page, 'assembly');
+
+    await expect(page.locator('#label')).toHaveText('Оплачено');
+    await expect(page.locator('#kind')).toHaveText('Оплачен · PDF');
+    const text = await bodyText(page);
+    expect(text).toContain('10 позиций · 106 шт.');
+    expect(text).toContain('На сборке');
+  });
+
+  test('доставлено: все этапы пройдены, появляется вторая сборка', async ({ page }) => {
+    await setStage(page, 'delivered');
+
+    await expect(page.locator('#progressTitle')).toHaveText('Заказ доставлен');
+    await expect(page.locator('#steps li')).toHaveCount(10);
+    await expect(page.locator('#steps li.passed')).toHaveCount(10);
+  });
+
+  test('прямая ссылка на этап открывает нужное состояние', async ({ page }) => {
+    await page.goto('/state/transit_1');
+    await page.waitForLoadState('networkidle');
+
+    await expect(page.locator('#badge')).toHaveText('Первая поставка в пути');
+    expect(await bodyText(page)).toContain('В пути');
+  });
+
+  test('демо-сценарий переключает этап из диалога', async ({ page }) => {
+    await page.click('#options');
+    await expect(page.locator('#dialogTitle')).toHaveText('Демосценарий');
+    await page.locator('.choice').nth(3).click();
+
+    await expect(page.locator('#badge')).toHaveText('Предложение готово');
+    expect(await bodyText(page)).toContain('136 746 ₽');
+  });
+});
+
+test.describe('страница позиции', () => {
+  test('открывается по клику и возвращает к заявке', async ({ page }) => {
+    await page.locator('.item', { hasText: 'Труба ПВХ Sinikon' }).locator('a').click();
+    await expect(page).toHaveURL(/#item-1$/);
+
+    const product = normalize(await page.locator('#product').innerText());
+    expect(product).toContain('Позиция 1 из 10');
+    expect(product).toContain('Исходный запрос');
+    expect(product).toContain('2 038 ₽');
+    expect(product).toContain('16 304 ₽');
+    expect(product).toContain('План доставки');
+    expect(product).toContain('30 декабря 2026');
+
+    await page.click('#product nav a');
+    await expect(page.locator('#order')).toBeVisible();
+  });
+
+  test('главная «Мои заявки» доступна из шапки', async ({ page }) => {
+    await page.click('.brand');
+    await expect(page).toHaveURL(/#home$/);
+    const home = normalize(await page.locator('#home').innerText());
+    expect(home).toContain('Заявка № 853933');
+    expect(home).toContain('24 декабря 2026');
   });
 });
 
 test.describe('мобильная вёрстка', () => {
   test.skip(({ isMobile }) => !isMobile, 'только для мобильного проекта');
 
-  test('позиции показываются карточками, суммы читаются', async ({ page }) => {
-    await page.goto('/');
+  test('позиции и суммы читаются, горизонтальной прокрутки нет', async ({ page }) => {
+    const first = page.locator('.item').first();
+    await expect(first).toBeVisible();
+    expect(normalize(await first.innerText())).toContain('16 304 ₽');
 
-    const cards = page.getByTestId('positions-cards');
-    await expect(cards).toBeVisible();
-    // На телефоне используется список карточек, а не таблица.
-    await expect(page.getByTestId('positions-table')).toBeHidden();
-    await expect(cards.getByText('Труба НПВХ для наружной канализации SN4 Ду110, 3 м')).toBeVisible();
-    await expect(cards.getByText('Ожидает подбора').first()).toBeVisible();
-
-    const body = normalize(await page.locator('body').innerText());
-    expect(body).toContain('16 304,00 ₽');
-
-    // Горизонтальной прокрутки быть не должно.
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
     expect(overflow).toBeLessThanOrEqual(1);
+
+    // Плавающая кнопка ведёт к итогу и счёту.
+    await expect(page.locator('#jump')).toBeVisible();
+    await page.click('#jump');
+    await expect(page.locator('#amount')).toBeInViewport();
   });
 });

@@ -4,7 +4,8 @@
  *   node scripts/screenshots.mjs            # из apps/web, при запущенных API и веб
  *   BASE_URL=http://127.0.0.1:3000 node scripts/screenshots.mjs
  *
- * Использует установленный Chrome (channel: 'chrome').
+ * Использует установленный Chrome (channel: 'chrome') с отключённой анимацией,
+ * чтобы снимки были воспроизводимыми.
  */
 import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
@@ -14,9 +15,9 @@ const BASE_URL = process.env.BASE_URL ?? 'http://127.0.0.1:3000';
 const OUT_DIR = process.env.OUT_DIR ?? path.resolve(import.meta.dirname, '../../../docs/screenshots');
 
 const SHOTS = [
-  { file: 'desktop-matching.png', state: 'matching', width: 1280, height: 1500 },
-  { file: 'desktop-offer-ready.png', state: 'offer_ready', width: 1280, height: 900 },
-  { file: 'mobile-matching.png', state: 'matching', width: 390, height: 1900, mobile: true },
+  { file: 'desktop-matching.png', stage: 'matching', width: 1320, height: 1100 },
+  { file: 'desktop-offer-ready.png', stage: 'offer_ready', width: 1320, height: 1100 },
+  { file: 'mobile-matching.png', stage: 'matching', width: 390, height: 1500, mobile: true },
 ];
 
 await mkdir(OUT_DIR, { recursive: true });
@@ -31,16 +32,16 @@ for (const shot of SHOTS) {
     hasTouch: Boolean(shot.mobile),
     locale: 'ru-RU',
     timezoneId: 'Europe/Moscow',
+    reducedMotion: 'reduce',
   });
   const page = await context.newPage();
 
-  // Переводим заявку в нужное состояние и открываем карточку.
-  await page.goto(`${BASE_URL}/state/${shot.state}`, { waitUntil: 'networkidle' });
-  await page.waitForSelector('h1');
+  // Переводим заявку на нужный этап и открываем карточку.
+  await page.goto(`${BASE_URL}/state/${shot.stage}`, { waitUntil: 'networkidle' });
+  await page.waitForSelector('#order h1');
 
-  const file = path.join(OUT_DIR, shot.file);
-  await page.screenshot({ path: file, fullPage: false });
-  console.log(`${shot.file}  ← ${shot.state}, ${shot.width}×${shot.height}`);
+  await page.screenshot({ path: path.join(OUT_DIR, shot.file) });
+  console.log(`${shot.file}  ← ${shot.stage}, ${shot.width}×${shot.height}`);
 
   await context.close();
 }

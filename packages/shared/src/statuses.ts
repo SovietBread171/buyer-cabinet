@@ -1,40 +1,25 @@
-import type { ItemStatus, OrderItemRecord } from './types';
+import type { OrderItemRecord } from './types';
 
 /**
- * Две независимые оси состояния заявки.
- *
- * 1. Обработка (PROCESSING) — что делает торговая компания.
- * 2. Оплата (PAYMENT) — где находится документ и деньги.
- *
- * Их нельзя смешивать в одну цепочку: заявка может быть полностью
- * обработана и при этом не оплачена, а счёт может быть предварительным,
- * пока подбор ещё идёт. Покупателю важно видеть обе оси отдельно.
+ * Маршрут заявки: десять этапов от получения списка до доставки.
+ * Оплата — один из этапов маршрута, но состояние оплаты хранится отдельно
+ * (см. PAYMENT_META): «предварительный счёт» и «оплачено» — это про деньги,
+ * а не про движение заказа.
  */
-
-export const PROCESSING_STAGES = [
+export const STAGES = [
   'received',
   'matching',
-  'needs_clarification',
+  'clarification',
   'offer_ready',
-  'confirmed',
-  'shipped',
-  'completed',
-  'canceled',
+  'awaiting_payment',
+  'assembly',
+  'transit_1',
+  'delivered_1',
+  'transit_2',
+  'delivered',
 ] as const;
 
-export type ProcessingStage = (typeof PROCESSING_STAGES)[number];
-
-/** Основная линия обработки — то, что рисуется «шагами» в интерфейсе. */
-export const MAIN_PIPELINE = [
-  'received',
-  'matching',
-  'offer_ready',
-  'confirmed',
-  'shipped',
-  'completed',
-] as const satisfies readonly ProcessingStage[];
-
-export type PipelineStage = (typeof MAIN_PIPELINE)[number];
+export type Stage = (typeof STAGES)[number];
 
 export const PAYMENT_STATES = [
   'not_issued',
@@ -47,74 +32,42 @@ export const PAYMENT_STATES = [
 export type PaymentState = (typeof PAYMENT_STATES)[number];
 
 export interface StageMeta {
-  /** Название глазами покупателя — без внутреннего жаргона. */
+  index: number;
+  /** Заголовок состояния — он же бейдж на странице и запись в хронологии. */
   title: string;
-  /** Короткая подпись для мобильной версии и степпера. */
-  short: string;
-  /** Что происходит на этом этапе. */
-  description: string;
-  /** Что будет дальше. */
-  nextHint: string;
+  /** Состояние оплаты, соответствующее этапу. */
+  payment: PaymentState;
+  /** Сколько позиций подобрано на этом этапе. */
+  matchedCount: number;
+  /** Подпись раздела «Итог» в сводке. */
+  summaryLabel: 'Итого' | 'За 9 позиций' | 'Оплачено';
+  /** Тип документа в блоке счёта. */
+  invoiceKind: 'Предварительный' | 'Окончательный' | 'Оплачен';
 }
 
-export const STAGE_META: Record<ProcessingStage, StageMeta> = {
-  received: {
-    title: 'Заявка получена',
-    short: 'Получена',
-    description:
-      'Мы получили список товаров и зарегистрировали заявку. Она передана менеджеру, который будет её вести.',
-    nextHint: 'Начнём подбор товаров у поставщиков.',
-  },
-  matching: {
-    title: 'Подбираем товары',
-    short: 'Подбор',
-    description:
-      'Ищем позиции у поставщиков и фиксируем цены и сроки отгрузки. Позиции появляются в заявке по мере подбора.',
-    nextHint: 'Когда все позиции будут оценены, вы получите предложение и счёт.',
-  },
-  needs_clarification: {
-    title: 'Нужно ваше уточнение',
-    short: 'Уточнение',
-    description:
-      'Часть позиций не удалось подобрать однозначно. Нужно ваше решение, чтобы продолжить обработку.',
-    nextHint: 'После вашего ответа вернёмся к подбору и завершим предложение.',
-  },
-  offer_ready: {
-    title: 'Предложение готово',
-    short: 'Предложение',
-    description:
-      'Все позиции подобраны: видны товары поставщиков, цены, суммы и сроки отгрузки. Счёт сформирован.',
-    nextHint: 'Дальше — заявка в работе: сборка и отгрузка начнутся после оплаты.',
-  },
-  confirmed: {
-    title: 'Заявка в работе',
-    short: 'В работе',
-    description:
-      'Предложение подтверждено, заявка принята в работу: комплектуем товар и готовим отгрузку.',
-    nextHint: 'Дальше — сборка, отгрузка и доставка.',
-  },
-  shipped: {
-    title: 'Отгружено',
-    short: 'Отгружено',
-    description: 'Заказ передан в доставку и едет к вам.',
-    nextHint: 'Осталось получить груз — после этого заявка будет закрыта.',
-  },
-  completed: {
-    title: 'Завершено',
-    short: 'Завершено',
-    description: 'Заказ доставлен. Заявка закрыта.',
-    nextHint: 'Документы по заявке остаются доступны в этом кабинете.',
-  },
-  canceled: {
-    title: 'Заявка отменена',
-    short: 'Отменена',
-    description: 'Заявка отменена. Позиции больше не обрабатываются.',
-    nextHint: 'Если товар всё ещё нужен, создайте новую заявку.',
-  },
-};
+const STAGE_LIST: readonly StageMeta[] = [
+  { index: 0, title: 'Заявка получена', payment: 'not_issued', matchedCount: 0, summaryLabel: 'Итого', invoiceKind: 'Предварительный' },
+  { index: 1, title: 'Подбираем товары', payment: 'provisional', matchedCount: 9, summaryLabel: 'За 9 позиций', invoiceKind: 'Предварительный' },
+  { index: 2, title: 'Нужно уточнение', payment: 'provisional', matchedCount: 9, summaryLabel: 'За 9 позиций', invoiceKind: 'Предварительный' },
+  { index: 3, title: 'Предложение готово', payment: 'provisional', matchedCount: 10, summaryLabel: 'Итого', invoiceKind: 'Предварительный' },
+  { index: 4, title: 'Ожидает оплаты', payment: 'awaiting_payment', matchedCount: 10, summaryLabel: 'Итого', invoiceKind: 'Окончательный' },
+  { index: 5, title: 'Заказ собирают', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
+  { index: 6, title: 'Первая поставка в пути', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
+  { index: 7, title: 'Первая поставка получена', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
+  { index: 8, title: 'Вторая поставка в пути', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
+  { index: 9, title: 'Доставлено', payment: 'paid', matchedCount: 10, summaryLabel: 'Оплачено', invoiceKind: 'Оплачен' },
+];
+
+/** Состояние учебных данных: 9 позиций подобраны, одна ожидает подбора. */
+export const DEFAULT_STAGE: Stage = 'matching';
+
+export const STAGE_META = Object.fromEntries(
+  STAGES.map((stage, index) => [stage, STAGE_LIST[index]!]),
+) as Record<Stage, StageMeta>;
 
 export interface PaymentMeta {
   title: string;
+  /** Короткая подпись для счёта и подсказок. */
   short: string;
   description: string;
 }
@@ -148,99 +101,40 @@ export const PAYMENT_META: Record<PaymentState, PaymentMeta> = {
   },
 };
 
-/**
- * Разрешённые переходы процесса обработки.
- * Машина состояний описана здесь один раз и используется и API, и интерфейсом.
- */
-export const PROCESSING_TRANSITIONS: Record<ProcessingStage, ProcessingStage[]> = {
-  received: ['matching', 'canceled'],
-  matching: ['offer_ready', 'needs_clarification', 'canceled'],
-  needs_clarification: ['matching', 'offer_ready', 'canceled'],
-  offer_ready: ['confirmed', 'matching', 'canceled'],
-  confirmed: ['shipped', 'canceled'],
-  shipped: ['completed'],
-  completed: [],
-  canceled: [],
-};
-
-export const PAYMENT_TRANSITIONS: Record<PaymentState, PaymentState[]> = {
-  not_issued: ['provisional', 'awaiting_payment'],
-  provisional: ['awaiting_payment'],
-  awaiting_payment: ['paid'],
-  paid: ['refunded'],
-  refunded: [],
-};
-
-export function canTransitionProcessing(from: ProcessingStage, to: ProcessingStage): boolean {
-  return PROCESSING_TRANSITIONS[from].includes(to);
+export function paymentForStage(stage: Stage): PaymentState {
+  return STAGE_META[stage].payment;
 }
 
-export function canTransitionPayment(from: PaymentState, to: PaymentState): boolean {
-  return PAYMENT_TRANSITIONS[from].includes(to);
-}
-
-/** Позиции, которые ещё не оценены, — считаем по фактическому составу заявки. */
-export function countPending(items: readonly Pick<OrderItemRecord, 'status'>[]): number {
-  return items.filter((item) => item.status === 'pending').length;
+export function matchedCountForStage(stage: Stage): number {
+  return STAGE_META[stage].matchedCount;
 }
 
 export function countMatched(items: readonly Pick<OrderItemRecord, 'status'>[]): number {
   return items.filter((item) => item.status === 'matched').length;
 }
 
+export function countPending(items: readonly Pick<OrderItemRecord, 'status'>[]): number {
+  return items.filter((item) => item.status === 'pending').length;
+}
+
 /**
- * Сквозные правила, связывающие две оси.
- * Возвращает список нарушений; пустой список — состояние корректно.
+ * Проверка согласованности этапа и состава заявки: количество подобранных
+ * позиций должно соответствовать этапу. Используется в тестах и при
+ * переключении демо-состояний.
  */
-export function validateOrderState(input: {
-  stage: ProcessingStage;
-  payment: PaymentState;
+export function validateStage(input: {
+  stage: Stage;
   items: readonly Pick<OrderItemRecord, 'status'>[];
 }): string[] {
-  const { stage, payment, items } = input;
   const violations: string[] = [];
-  const pending = countPending(items);
+  const expected = matchedCountForStage(input.stage);
+  const actual = countMatched(input.items);
 
-  const paymentAfterOffer: PaymentState[] = ['awaiting_payment', 'paid', 'refunded'];
-
-  if (paymentAfterOffer.includes(payment)) {
-    if (pending > 0) {
-      violations.push(
-        `Окончательный счёт (${payment}) невозможен, пока есть неподобранные позиции: ${pending} шт.`,
-      );
-    }
-    if (!['offer_ready', 'confirmed', 'shipped', 'completed'].includes(stage)) {
-      violations.push(`Окончательный счёт (${payment}) недопустим на этапе «${stage}».`);
-    }
-  }
-
-  if (payment === 'provisional' && !['received', 'matching', 'needs_clarification'].includes(stage)) {
+  if (actual !== expected) {
     violations.push(
-      `Предварительный счёт имеет смысл только во время подбора, а не на этапе «${stage}».`,
+      `На этапе «${STAGE_META[input.stage].title}» подобрано ${expected} позиций, а в заявке ${actual}`,
     );
-  }
-
-  if (['confirmed', 'shipped', 'completed'].includes(stage) && !paymentAfterOffer.includes(payment)) {
-    violations.push(
-      `Заявка на этапе «${stage}» требует окончательного счёта, а оплата в состоянии «${payment}».`,
-    );
-  }
-
-  if (stage === 'offer_ready' && payment === 'not_issued') {
-    violations.push('На этапе «Предложение готово» счёт уже должен быть выставлен.');
   }
 
   return violations;
 }
-
-/** Статус строки заявки, который увидит покупатель. */
-export const ITEM_STATUS_META: Record<ItemStatus, { title: string; hint: string }> = {
-  matched: {
-    title: 'Подобрано',
-    hint: 'Позиция оценена, входит в итог и в счёт.',
-  },
-  pending: {
-    title: 'Ожидает подбора',
-    hint: 'Цена ещё не известна. Позиция не входит в итог и не считается бесплатной.',
-  },
-};

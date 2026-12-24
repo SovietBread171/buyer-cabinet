@@ -599,6 +599,11 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                         <dt>Получатель</dt>
                         <dd>
                           <span>{view.payment.recipient.name}</span>
+                          <CopyButton
+                            compact
+                            label="Копировать получателя"
+                            text={view.payment.recipient.name}
+                          />
                         </dd>
                       </div>
                       <div>
@@ -618,6 +623,11 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                         <dt>Банк</dt>
                         <dd>
                           <span>{view.payment.recipient.bank}</span>
+                          <CopyButton
+                            compact
+                            label="Копировать название банка"
+                            text={view.payment.recipient.bank}
+                          />
                         </dd>
                       </div>
                       <div>

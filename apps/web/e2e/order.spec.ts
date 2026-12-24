@@ -315,12 +315,14 @@ test.describe('состояния маршрута', () => {
     // Скачать счёт можно, но это не обязательный шаг.
     await expect(page.locator('#download')).toBeVisible();
 
-    // Реквизиты для оплаты копируются — по полю и все сразу.
+    // Реквизиты для оплаты копируются — у каждого значения и все сразу.
     await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
-    const copyButtons = page.locator('#payInfo .copyBtn');
-    expect(await copyButtons.count()).toBeGreaterThanOrEqual(5);
-    await copyButtons.first().click();
-    await expect(copyButtons.first()).toHaveAttribute('title', 'Скопировано');
+    // По кнопке на каждое из семи значений плюс общая кнопка под блоком.
+    expect(await page.locator('#payInfo .requisites .copyBtn').count()).toBe(7);
+
+    const innButton = page.locator('#payInfo .copyBtn[aria-label="Копировать ИНН и КПП"]');
+    await innButton.click();
+    await expect(innButton).toHaveAttribute('title', 'Скопировано');
     expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('0000000001');
 
     await page.locator('#payInfo > .copyBtn').click();

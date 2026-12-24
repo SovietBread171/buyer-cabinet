@@ -174,17 +174,35 @@ header .wrap.line {
   gap: 10px;
 }
 
+/*
+ * Кнопка копирования есть у каждого значения, поэтому колонка действий
+ * одинаковая и все значения выровнены по одному правому краю.
+ */
 #payInfo .requisites dd {
   display: flex;
-  align-items: baseline;
+  align-items: center;
   justify-content: flex-end;
   gap: 10px;
   text-align: right;
   font-variant-numeric: tabular-nums;
 }
 
+/* Переносим только по пробелам: «Оплата счёта № DEMO-853933» не рвётся
+   посреди номера счёта. */
 #payInfo .requisites dd span {
-  overflow-wrap: anywhere;
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+
+/* Назначение платежа — самое длинное значение: выносим его на отдельную
+   строку во всю ширину, чтобы номер счёта не разрывался. */
+#payInfo .requisites div:last-child {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+#payInfo .requisites div:last-child dd {
+  justify-content: space-between;
+  text-align: left;
 }
 
 /* Копирование реквизитов — одинаково в блоке оплаты и в диалоге плательщика. */

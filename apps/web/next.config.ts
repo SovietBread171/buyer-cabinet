@@ -5,6 +5,8 @@ const nextConfig: NextConfig = {
   transpilePackages: ['@buyer-cabinet/shared'],
   reactStrictMode: true,
   poweredByHeader: false,
+  // Разрешаем открывать дев-сервер и по 127.0.0.1, и по localhost.
+  allowedDevOrigins: ['127.0.0.1', 'localhost'],
 };
 
 export default nextConfig;

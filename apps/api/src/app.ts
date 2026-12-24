@@ -36,7 +36,6 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
 
   const app = Fastify({
     logger: options.logger ?? true,
-    disableRequestLogging: false,
   });
 
   await app.register(cors, {

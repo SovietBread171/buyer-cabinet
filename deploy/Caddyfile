@@ -1,0 +1,8 @@
+# Домен подставляется из переменной окружения API_DOMAIN (см. docker-compose.yml).
+{$API_DOMAIN:localhost} {
+	encode zstd gzip
+
+	# Счёт отдаётся файлом: заголовки Content-Disposition/Content-Type
+	# выставляет сам API, прокси только передаёт их браузеру.
+	reverse_proxy api:4000
+}

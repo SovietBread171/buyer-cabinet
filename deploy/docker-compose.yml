@@ -1,0 +1,46 @@
+# Публикация API на своём сервере: контейнер с API + Caddy для HTTPS.
+#
+#   cd deploy
+#   API_DOMAIN=api.example.ru WEB_ORIGIN=https://cabinet.vercel.app docker compose up -d --build
+#
+# Caddy сам получает сертификат Let's Encrypt на домен из API_DOMAIN
+# (для этого домен должен указывать на IP сервера и быть открыт порт 80).
+
+services:
+  api:
+    build:
+      context: ..
+      dockerfile: deploy/api.Dockerfile
+    environment:
+      PORT: '4000'
+      HOST: '0.0.0.0'
+      DATABASE_PATH: '/data/cabinet.db'
+      MATERIALS_DIR: '/app/materials'
+      FONTS_DIR: '/app/apps/api/assets/fonts'
+      CORS_ORIGINS: '${WEB_ORIGIN:-http://localhost:3000}'
+      DEMO_MODE: '${DEMO_MODE:-true}'
+    volumes:
+      - api-data:/data
+    restart: unless-stopped
+    expose:
+      - '4000'
+
+  caddy:
+    image: caddy:2-alpine
+    depends_on:
+      - api
+    environment:
+      API_DOMAIN: '${API_DOMAIN:-localhost}'
+    ports:
+      - '80:80'
+      - '443:443'
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    restart: unless-stopped
+
+volumes:
+  api-data:
+  caddy-data:
+  caddy-config:

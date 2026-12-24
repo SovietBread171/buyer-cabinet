@@ -9,7 +9,8 @@
     "start": "tsx --disable-warning=ExperimentalWarning --experimental-sqlite src/server.ts",
     "seed": "tsx --disable-warning=ExperimentalWarning --experimental-sqlite src/seed-cli.ts",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "invoice:compare": "node scripts/compare-invoice.mjs"
   },
   "dependencies": {
     "@buyer-cabinet/shared": "workspace:*",

@@ -1,8 +1,14 @@
 # Шрифты для генерации PDF
 
-`DejaVuSans.ttf` и `DejaVuSans-Bold.ttf` — шрифты семейства DejaVu (на основе Bitstream Vera Fonts
-и Arev Fonts). Свободная лицензия, разрешающая распространение и использование в коммерческих целях:
-https://dejavu-fonts.github.io/License.html
+`LiberationSans-Regular.ttf` и `LiberationSans-Bold.ttf` — семейство Liberation Sans
+(лицензия SIL Open Font License 1.1, https://github.com/liberationfonts/liberation-fonts).
+Взяты из системного пакета `fonts-liberation`.
 
-Взяты из системного пакета `fonts-dejavu-core`. Положил их в репозиторий, потому что встроенные
-в PDFKit шрифты (Helvetica и др.) не содержат кириллицы.
+Зачем именно они:
+
+- метрики Liberation Sans совпадают с Arial (шрифт спроектирован как метрически
+  совместимый с ним), а приложенный к заданию образец счёта
+  `materials/invoice-demo.pdf` свёрстан шрифтом Arial — поэтому строки переносятся
+  и располагаются ровно так же, как в образце;
+- в шрифт встроена кириллица;
+- лицензия разрешает распространение в репозитории, в отличие от Arial.

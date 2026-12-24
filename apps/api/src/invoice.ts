@@ -4,53 +4,205 @@ import { formatKopecksPlain, type OrderView } from '@buyer-cabinet/shared';
 import { config } from './config';
 
 /**
- * Счёт формируется бэкендом из ТЕКУЩИХ данных заявки, а не отдаётся
- * статическим файлом. Это принципиально: сумма в документе всегда совпадает
- * с тем, что покупатель видит на странице, — в том числе в демо-состояниях,
- * где подобраны все 10 позиций.
+ * Генерация учебного счёта.
  *
- * Приложенный к заданию materials/invoice-demo.pdf использован как образец
- * состава и формулировок.
+ * Вёрстка повторяет приложенный к заданию образец (materials/invoice-demo.pdf):
+ * те же поля, шрифт (Liberation Sans метрически совпадает с Arial из образца),
+ * кегли, цвета, линейки таблицы и отступы — до координат в пунктах. Отличается
+ * только содержимое: позиции, суммы и статус берутся из текущего состояния
+ * заявки, поэтому документ всегда совпадает со страницей.
  */
 
 const PAGE = { width: 595.28, height: 841.89 };
-const MARGIN = 40;
-const CONTENT_WIDTH = PAGE.width - MARGIN * 2;
-const FOOTER_Y = PAGE.height - 52;
+
+/** Поля и якорные точки из образца, в пунктах от верхнего края страницы. */
+const LAYOUT = {
+  textLeft: 48,
+  textRight: 547.276,
+  footerLeft: 42,
+  footerRight: 553.14,
+  tableLeft: 42.1378,
+  tableWidth: 511,
+  titleBaseline: 62,
+  subtitleBaseline: 82,
+  warningBox: { top: 98, height: 33 },
+  warningBaseline: 117,
+  warningTextLeft: 52.1378,
+  party: { firstBaseline: 155, leading: 13 },
+  tableHeader: { top: 225, height: 29, baseline: 242 },
+  rows: { firstBaseline: 270, height: 27, lineLeading: 11, separatorOffset: 11 },
+  totalGap: 32,
+  noteGap: 14,
+  pendingGap: 24,
+  closingGap: 17,
+  footerBaseline: 816.89,
+} as const;
+
+/** Колонки таблицы: x-позиции текста и ширина переноса для названия. */
+const COLUMNS = {
+  index: LAYOUT.tableLeft + 7,
+  name: LAYOUT.tableLeft + 30,
+  nameWidth: 234,
+  quantity: LAYOUT.tableLeft + 276,
+  price: LAYOUT.tableLeft + 323,
+  total: LAYOUT.tableLeft + 411,
+} as const;
 
 const COLORS = {
-  ink: '#101828',
-  muted: '#667085',
-  faint: '#98A2B3',
-  border: '#D0D5DD',
-  rule: '#EAECF0',
-  band: '#F5F6F8',
-  warning: '#B42318',
-  accent: '#0B4F6C',
-};
+  heading: '#172B46',
+  body: '#27364A',
+  footer: '#718096',
+  warningFill: '#FFF3D7',
+  warningBorder: '#E8C474',
+  headerFill: '#E9EEF4',
+  rule: '#DCE3EC',
+} as const;
 
-const FONT_REGULAR = path.join(config.fontsDir, 'DejaVuSans.ttf');
-const FONT_BOLD = path.join(config.fontsDir, 'DejaVuSans-Bold.ttf');
+const FONTS = {
+  regular: path.join(config.fontsDir, 'LiberationSans-Regular.ttf'),
+  bold: path.join(config.fontsDir, 'LiberationSans-Bold.ttf'),
+} as const;
 
-function formatDateTimeMsk(date: Date): string {
-  return new Intl.DateTimeFormat('ru-RU', {
-    day: '2-digit',
-    month: '2-digit',
-    year: 'numeric',
-    hour: '2-digit',
-    minute: '2-digit',
-    timeZone: 'Europe/Moscow',
-  }).format(date);
+type FontName = keyof typeof FONTS;
+
+interface TextOptions {
+  x: number;
+  baseline: number;
+  font: FontName;
+  size: number;
+  color: string;
+  width?: number;
+  align?: 'left' | 'right';
 }
 
-export function renderInvoicePdf(view: OrderView, now: Date = new Date()): Promise<Buffer> {
+/** Отношение высоты над базовой линией к кеглю — берём из самого шрифта. */
+const ascents = new Map<FontName, number>();
+
+function ascentRatio(doc: PDFKit.PDFDocument, font: FontName): number {
+  const cached = ascents.get(font);
+  if (cached !== undefined) return cached;
+  doc.font(font);
+  const metrics = (doc as unknown as { _font: { ascender: number } })._font;
+  const ratio = metrics.ascender / 1000;
+  ascents.set(font, ratio);
+  return ratio;
+}
+
+/**
+ * PDFKit ставит текст по верхней границе строки, а в образце все позиции
+ * заданы по базовой линии — пересчитываем.
+ */
+function drawText(doc: PDFKit.PDFDocument, text: string, options: TextOptions): void {
+  const { x, baseline, font, size, color, width, align } = options;
+  const top = baseline - ascentRatio(doc, font) * size;
+  doc.font(font).fontSize(size).fillColor(color);
+  doc.text(text, x, top, {
+    lineBreak: false,
+    ...(width === undefined ? {} : { width, align: align ?? 'left' }),
+  });
+}
+
+/** Перенос по словам в тех же границах, что и в образце. */
+function wrapText(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  font: FontName,
+  size: number,
+  maxWidth: number,
+): string[] {
+  doc.font(font).fontSize(size);
+  const words = text.split(/\s+/).filter(Boolean);
+  const lines: string[] = [];
+  let current = '';
+
+  for (const word of words) {
+    const candidate = current ? `${current} ${word}` : word;
+    if (doc.widthOfString(candidate) <= maxWidth || !current) {
+      current = candidate;
+    } else {
+      lines.push(current);
+      current = word;
+    }
+  }
+  if (current) lines.push(current);
+  return lines;
+}
+
+function drawParagraph(
+  doc: PDFKit.PDFDocument,
+  text: string,
+  options: {
+    x: number;
+    baseline: number;
+    font: FontName;
+    size: number;
+    color: string;
+    width: number;
+    leading: number;
+  },
+): number {
+  const lines = wrapText(doc, text, options.font, options.size, options.width);
+  lines.forEach((line, index) => {
+    drawText(doc, line, {
+      x: options.x,
+      baseline: options.baseline + index * options.leading,
+      font: options.font,
+      size: options.size,
+      color: options.color,
+    });
+  });
+  return options.baseline + (lines.length - 1) * options.leading;
+}
+
+function drawRule(doc: PDFKit.PDFDocument, y: number): void {
+  doc
+    .moveTo(LAYOUT.tableLeft, y)
+    .lineTo(LAYOUT.tableLeft + LAYOUT.tableWidth, y)
+    .lineWidth(0.4)
+    .strokeColor(COLORS.rule)
+    .stroke();
+}
+
+/** Шапка таблицы: полоса-подложка и названия колонок. */
+function drawTableHeader(doc: PDFKit.PDFDocument): void {
+  doc
+    .rect(LAYOUT.tableLeft, LAYOUT.tableHeader.top, LAYOUT.tableWidth, LAYOUT.tableHeader.height)
+    .fillColor(COLORS.headerFill)
+    .fill();
+
+  const baseline = LAYOUT.tableHeader.baseline;
+  const headers: Array<[string, number]> = [
+    ['№', COLUMNS.index],
+    ['Товар поставщика', COLUMNS.name],
+    ['Кол-во', COLUMNS.quantity],
+    ['Цена, руб.', COLUMNS.price],
+    ['Сумма, руб.', COLUMNS.total],
+  ];
+  for (const [label, x] of headers) {
+    drawText(doc, label, { x, baseline, font: 'bold', size: 9, color: COLORS.body });
+  }
+}
+
+function statusText(view: OrderView): string {
+  switch (view.payment.state) {
+    case 'paid':
+      return 'оплачено';
+    case 'refunded':
+      return 'возврат';
+    case 'not_issued':
+      return 'счёт не выставлен';
+    default:
+      return 'не оплачено';
+  }
+}
+
+export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const doc = new PDFDocument({
       size: 'A4',
-      margin: MARGIN,
-      font: FONT_REGULAR,
+      margin: 0,
       info: {
-        Title: `Учебный счёт ${view.invoice.number} по заявке №${view.number}`,
+        Title: `Учебный счёт ${view.invoice.number}`,
         Author: 'Кабинет покупателя (прототип)',
         Subject: 'Учебный документ. Не для реальных платежей.',
       },
@@ -61,258 +213,198 @@ export function renderInvoicePdf(view: OrderView, now: Date = new Date()): Promi
     doc.on('end', () => resolve(Buffer.concat(chunks)));
     doc.on('error', reject);
 
-    doc.registerFont('regular', FONT_REGULAR);
-    doc.registerFont('bold', FONT_BOLD);
-
-    let y = MARGIN;
+    doc.registerFont('regular', FONTS.regular);
+    doc.registerFont('bold', FONTS.bold);
 
     // --- Шапка ---
-    doc.font('bold').fontSize(18).fillColor(COLORS.ink).text('УЧЕБНЫЙ СЧЁТ', MARGIN, y, {
-      width: CONTENT_WIDTH * 0.6,
+    drawText(doc, 'УЧЕБНЫЙ СЧЁТ', {
+      x: LAYOUT.textLeft,
+      baseline: LAYOUT.titleBaseline,
+      font: 'bold',
+      size: 21,
+      color: COLORS.heading,
     });
-    doc
-      .font('regular')
-      .fontSize(10)
-      .fillColor(COLORS.muted)
-      .text(`№ ${view.invoice.number} · заявка №${view.number}`, MARGIN, y + 23, {
-        width: CONTENT_WIDTH * 0.6,
-      });
-    doc
-      .font('bold')
-      .fontSize(10)
-      .fillColor(COLORS.ink)
-      .text(view.payment.title, MARGIN, y + 2, { width: CONTENT_WIDTH, align: 'right' });
-    doc
-      .font('regular')
-      .fontSize(9)
-      .fillColor(COLORS.muted)
-      .text(`Заявка от ${view.createdAtLabel}`, MARGIN, y + 23, {
-        width: CONTENT_WIDTH,
-        align: 'right',
-      });
+    drawText(doc, `${view.invoice.number} / Заявка №${view.number}`, {
+      x: LAYOUT.textLeft,
+      baseline: LAYOUT.subtitleBaseline,
+      font: 'bold',
+      size: 9,
+      color: COLORS.body,
+    });
 
-    y += 50;
+    // --- Плашка «вымышленные данные» ---
     doc
-      .font('bold')
-      .fontSize(8.5)
-      .fillColor(COLORS.warning)
-      .text('ВЫМЫШЛЕННЫЕ ДАННЫЕ. НЕ ДЛЯ РЕАЛЬНЫХ ПЛАТЕЖЕЙ.', MARGIN, y, {
-        width: CONTENT_WIDTH,
-      });
+      .rect(LAYOUT.tableLeft, LAYOUT.warningBox.top, LAYOUT.tableWidth, LAYOUT.warningBox.height)
+      .lineWidth(0.5)
+      .fillAndStroke(COLORS.warningFill, COLORS.warningBorder);
+    drawText(doc, 'ВЫМЫШЛЕННЫЕ ДАННЫЕ. НЕ ДЛЯ РЕАЛЬНЫХ ПЛАТЕЖЕЙ.', {
+      x: LAYOUT.warningTextLeft,
+      baseline: LAYOUT.warningBaseline,
+      font: 'bold',
+      size: 9,
+      color: COLORS.body,
+    });
 
-    y += 18;
-    doc.moveTo(MARGIN, y).lineTo(MARGIN + CONTENT_WIDTH, y).lineWidth(0.8).strokeColor(COLORS.border).stroke();
-
-    // --- Стороны ---
-    y += 14;
-    const colWidth = CONTENT_WIDTH / 2 - 12;
-
-    doc.font('bold').fontSize(8).fillColor(COLORS.faint).text('ПОСТАВЩИК', MARGIN, y);
-    doc.font('bold').fontSize(8).fillColor(COLORS.faint).text('ПЛАТЕЛЬЩИК', MARGIN + colWidth + 24, y);
-
-    y += 12;
-    doc
-      .font('bold')
-      .fontSize(9.5)
-      .fillColor(COLORS.ink)
-      .text('ООО «Учебный поставщик»', MARGIN, y, { width: colWidth });
-    doc
-      .font('regular')
-      .fontSize(8.5)
-      .fillColor(COLORS.muted)
-      .text('Вымышленная организация', MARGIN, y + 14, { width: colWidth });
-    doc
-      .font('regular')
-      .fontSize(8.5)
-      .fillColor(COLORS.muted)
-      .text('Банковские реквизиты не указаны: документ учебный.', MARGIN, y + 27, {
-        width: colWidth,
-      });
-
-    doc
-      .font('bold')
-      .fontSize(9.5)
-      .fillColor(COLORS.ink)
-      .text(view.payer.name, MARGIN + colWidth + 24, y, { width: colWidth });
-    const payerLines = [
-      `ИНН ${view.payer.inn} / КПП ${view.payer.kpp}`,
-      view.payer.address,
-      view.payer.email,
+    // --- Стороны и реквизиты ---
+    const partyLines = [
+      'Поставщик: ООО Учебный поставщик (вымышленная организация).',
+      `Плательщик: ${view.payer.name}`,
+      `Тестовые ИНН ${view.payer.inn} / КПП ${view.payer.kpp}`,
+      `${view.payer.address} / ${view.payer.email}`,
+      'Банковские реквизиты не указаны: документ учебный.',
     ];
-    doc
-      .font('regular')
-      .fontSize(8.5)
-      .fillColor(COLORS.muted)
-      .text(payerLines.join('\n'), MARGIN + colWidth + 24, y + 14, { width: colWidth });
-
-    y += 62;
-
-    // --- Таблица ---
-    const columns = {
-      index: { x: MARGIN, width: 22, align: 'left' as const },
-      name: { x: MARGIN + 22, width: 244, align: 'left' as const },
-      quantity: { x: MARGIN + 266, width: 58, align: 'right' as const },
-      price: { x: MARGIN + 324, width: 88, align: 'right' as const },
-      total: { x: MARGIN + 412, width: CONTENT_WIDTH - 412, align: 'right' as const },
-    };
-
-    const drawTableHeader = (atY: number): number => {
-      doc.rect(MARGIN, atY, CONTENT_WIDTH, 18).fillColor(COLORS.band).fill();
-      const headerY = atY + 5.5;
-      doc.font('bold').fontSize(7.5).fillColor(COLORS.muted);
-      doc.text('№', columns.index.x, headerY, { width: columns.index.width, align: 'left' });
-      doc.text('ТОВАР ПОСТАВЩИКА', columns.name.x, headerY, {
-        width: columns.name.width,
-        align: 'left',
+    partyLines.forEach((line, index) => {
+      drawText(doc, line, {
+        x: LAYOUT.textLeft,
+        baseline: LAYOUT.party.firstBaseline + index * LAYOUT.party.leading,
+        font: 'regular',
+        size: 9,
+        color: COLORS.body,
       });
-      doc.text('КОЛ-ВО', columns.quantity.x, headerY, {
-        width: columns.quantity.width,
-        align: 'right',
-      });
-      doc.text('ЦЕНА, РУБ.', columns.price.x, headerY, {
-        width: columns.price.width,
-        align: 'right',
-      });
-      doc.text('СУММА, РУБ.', columns.total.x, headerY, {
-        width: columns.total.width,
-        align: 'right',
-      });
-      return atY + 18;
-    };
+    });
 
-    y = drawTableHeader(y) + 6;
+    // --- Таблица позиций ---
+    drawTableHeader(doc);
+    let separatorY: number = LAYOUT.tableHeader.top + LAYOUT.tableHeader.height;
+    drawRule(doc, separatorY);
 
+    let rowBaseline: number = LAYOUT.rows.firstBaseline;
     const matched = view.items.filter((item) => item.status === 'matched');
-    const pendingItems = view.items.filter((item) => item.status === 'pending');
+    const pending = view.items.filter((item) => item.status === 'pending');
 
     matched.forEach((item, index) => {
       const name = item.supplier?.name ?? item.clientName;
-      const sku = item.supplier?.sku ?? null;
+      const nameLines = wrapText(doc, name, 'regular', 8, COLUMNS.nameWidth);
 
-      doc.font('regular').fontSize(8.5);
-      const nameHeight = doc.heightOfString(name, { width: columns.name.width });
-      const skuHeight = sku ? 9.5 : 0;
-      const rowHeight = 5 + nameHeight + skuHeight + 5;
-
-      if (y + rowHeight > FOOTER_Y - 40) {
+      // Строка не помещается — переносим таблицу на следующую страницу.
+      const lastBaseline = rowBaseline + (nameLines.length - 1) * LAYOUT.rows.lineLeading;
+      if (lastBaseline + LAYOUT.rows.separatorOffset > PAGE.height - 200) {
         doc.addPage();
-        y = drawTableHeader(MARGIN) + 6;
+        drawTableHeader(doc);
+        separatorY = LAYOUT.tableHeader.top + LAYOUT.tableHeader.height;
+        drawRule(doc, separatorY);
+        rowBaseline = LAYOUT.rows.firstBaseline;
       }
 
-      const textY = y + 5;
-      doc.fillColor(COLORS.ink).font('regular').fontSize(8.5);
-      doc.text(String(index + 1), columns.index.x, textY, {
-        width: columns.index.width,
-        align: 'left',
+      nameLines.forEach((line, lineIndex) => {
+        drawText(doc, line, {
+          x: COLUMNS.name,
+          baseline: rowBaseline + lineIndex * LAYOUT.rows.lineLeading,
+          font: 'regular',
+          size: 8,
+          color: COLORS.body,
+        });
       });
-      doc.text(name, columns.name.x, textY, { width: columns.name.width, align: 'left' });
-      doc.text(`${item.quantity} ${item.unit}`, columns.quantity.x, textY, {
-        width: columns.quantity.width,
-        align: 'right',
-      });
-      doc.text(formatKopecksPlain(item.unitPriceKopecks ?? 0), columns.price.x, textY, {
-        width: columns.price.width,
-        align: 'right',
-      });
-      doc.text(formatKopecksPlain(item.lineTotalKopecks ?? 0), columns.total.x, textY, {
-        width: columns.total.width,
-        align: 'right',
-      });
-      if (sku) {
-        doc
-          .font('regular')
-          .fontSize(7)
-          .fillColor(COLORS.faint)
-          .text(sku, columns.name.x, textY + nameHeight + 1.5, {
-            width: columns.name.width,
-            align: 'left',
-          });
-      }
 
-      y += rowHeight;
-      doc
-        .moveTo(MARGIN, y)
-        .lineTo(MARGIN + CONTENT_WIDTH, y)
-        .lineWidth(0.5)
-        .strokeColor(COLORS.rule)
-        .stroke();
+      drawText(doc, String(index + 1), {
+        x: COLUMNS.index,
+        baseline: rowBaseline,
+        font: 'regular',
+        size: 8,
+        color: COLORS.body,
+      });
+      drawText(doc, `${item.quantity} ${item.unit}`, {
+        x: COLUMNS.quantity,
+        baseline: rowBaseline,
+        font: 'regular',
+        size: 8,
+        color: COLORS.body,
+      });
+      drawText(doc, formatKopecksPlain(item.unitPriceKopecks ?? 0), {
+        x: COLUMNS.price,
+        baseline: rowBaseline,
+        font: 'regular',
+        size: 8,
+        color: COLORS.body,
+      });
+      drawText(doc, formatKopecksPlain(item.lineTotalKopecks ?? 0), {
+        x: COLUMNS.total,
+        baseline: rowBaseline,
+        font: 'regular',
+        size: 8,
+        color: COLORS.body,
+      });
+
+      const lastLine = rowBaseline + (nameLines.length - 1) * LAYOUT.rows.lineLeading;
+      separatorY = lastLine + LAYOUT.rows.separatorOffset;
+      drawRule(doc, separatorY);
+      rowBaseline = lastLine + LAYOUT.rows.height;
     });
 
     // --- Итог ---
-    y += 14;
-    if (y > FOOTER_Y - 110) {
-      doc.addPage();
-      y = MARGIN;
-    }
-
-    const bandX = columns.quantity.x - 12;
-    const bandWidth = CONTENT_WIDTH - (bandX - MARGIN);
-    doc.rect(bandX, y, bandWidth, 28).fillColor(COLORS.band).fill();
-    doc
-      .font('bold')
-      .fontSize(11)
-      .fillColor(COLORS.ink)
-      .text('Итого к оплате:', columns.price.x - 40, y + 8, {
-        width: columns.price.width + 40,
-        align: 'right',
-      });
-    doc.text(`${formatKopecksPlain(view.totals.totalKopecks)} руб.`, columns.total.x - 10, y + 8, {
-      width: columns.total.width - 10,
+    let cursor = separatorY + LAYOUT.totalGap;
+    drawText(doc, `Итого к оплате: ${formatKopecksPlain(view.totals.totalKopecks)} руб.`, {
+      x: LAYOUT.textLeft,
+      baseline: cursor,
+      font: 'bold',
+      size: 17,
+      color: COLORS.heading,
+      width: LAYOUT.textRight - LAYOUT.textLeft,
       align: 'right',
     });
 
-    y += 34;
-    doc.font('regular').fontSize(8).fillColor(COLORS.muted);
-    const vatText = 'Учебная сумма; отдельное начисление НДС не предусмотрено.';
-    doc.text(vatText, MARGIN, y, { width: CONTENT_WIDTH });
-    y += 13;
+    // --- Примечания ---
+    const noteWidth = LAYOUT.textRight - LAYOUT.textLeft;
+    cursor += LAYOUT.noteGap;
+    drawText(doc, 'Учебная сумма; отдельное начисление НДС не предусмотрено.', {
+      x: LAYOUT.textLeft,
+      baseline: cursor,
+      font: 'regular',
+      size: 8,
+      color: COLORS.body,
+    });
 
-    if (pendingItems.length > 0) {
-      const pendingText = `В счёт включены только ${matched.length} подобранных позиций. Ожидают подбора и в итог не включены: ${pendingItems
-        .map((item) => `${item.clientName} — ${item.quantity} ${item.unit}`)
-        .join('; ')}.`;
-      doc.font('bold').fontSize(8);
-      const pendingHeight = doc.heightOfString(pendingText, { width: CONTENT_WIDTH });
-      doc.fillColor(COLORS.warning).text(pendingText, MARGIN, y, { width: CONTENT_WIDTH });
-      y += pendingHeight + 5;
+    cursor += LAYOUT.pendingGap;
+    if (pending.length > 0) {
+      const pendingText = pending
+        .map(
+          (item) =>
+            `Позиция ${item.id}: ${item.clientName}, ${item.quantity} ${item.unit} - ожидает подбора, в счёт и итог не включена.`,
+        )
+        .join(' ');
+      cursor = drawParagraph(doc, pendingText, {
+        x: LAYOUT.textLeft,
+        baseline: cursor,
+        font: 'regular',
+        size: 8,
+        color: COLORS.body,
+        width: noteWidth,
+        leading: LAYOUT.rows.lineLeading,
+      });
+      cursor += LAYOUT.closingGap;
     }
 
-    const paymentText =
-      view.payment.state === 'provisional'
-        ? 'Документ предварительный: оплачивать его пока не нужно, окончательная сумма появится после подбора всех позиций.'
-        : `Статус оплаты: ${view.payment.title.toLowerCase()}.`;
-
-    const shippingText = `Сроки отгрузки${view.totals.shippingEta ? `: до ${view.totals.shippingEta}` : ''}. ${paymentText}`;
-    doc.font('regular').fontSize(8);
-    const shippingHeight = doc.heightOfString(shippingText, { width: CONTENT_WIDTH });
-    doc.fillColor(COLORS.muted).text(shippingText, MARGIN, y, { width: CONTENT_WIDTH });
-    y += shippingHeight + 6;
-
-    doc
-      .font('regular')
-      .fontSize(8)
-      .fillColor(COLORS.faint)
-      .text(view.invoice.note ?? 'Учебный счёт. Не для реальных платежей.', MARGIN, y, {
-        width: CONTENT_WIDTH,
-      });
+    const closingText =
+      `В счёт включены только ${matched.length} подобранных позиций. ` +
+      'Сроки отгрузки по каждой позиции приведены на странице заявки. ' +
+      `Статус оплаты: ${statusText(view)}.`;
+    drawParagraph(doc, closingText, {
+      x: LAYOUT.textLeft,
+      baseline: cursor,
+      font: 'regular',
+      size: 8,
+      color: COLORS.body,
+      width: noteWidth,
+      leading: LAYOUT.rows.lineLeading,
+    });
 
     // --- Колонтитул ---
-    doc
-      .moveTo(MARGIN, FOOTER_Y - 12)
-      .lineTo(MARGIN + CONTENT_WIDTH, FOOTER_Y - 12)
-      .lineWidth(0.5)
-      .strokeColor(COLORS.rule)
-      .stroke();
-    doc
-      .font('regular')
-      .fontSize(7)
-      .fillColor(COLORS.faint)
-      .text(
-        `Документ сформирован ${formatDateTimeMsk(now)} (МСК) · ${view.invoice.number} · Учебный документ, не для реальных платежей`,
-        MARGIN,
-        FOOTER_Y,
-        { width: CONTENT_WIDTH, align: 'left' },
-      );
+    drawText(doc, 'Учебный документ / Вымышленные реквизиты / Не для реальных платежей', {
+      x: LAYOUT.footerLeft,
+      baseline: LAYOUT.footerBaseline,
+      font: 'regular',
+      size: 8,
+      color: COLORS.footer,
+    });
+    drawText(doc, '1', {
+      x: LAYOUT.footerLeft,
+      baseline: LAYOUT.footerBaseline,
+      font: 'regular',
+      size: 8,
+      color: COLORS.footer,
+      width: LAYOUT.footerRight - LAYOUT.footerLeft,
+      align: 'right',
+    });
 
     doc.end();
   });

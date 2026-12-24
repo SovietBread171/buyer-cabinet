@@ -12,13 +12,8 @@ function sessionHeaders(): Record<string, string> {
   return match ? { 'x-demo-session': decodeURIComponent(match[1]!) } : {};
 }
 
-/** Этап по номеру сценария: порядок совпадает с демо-сценарием макета. */
 export function stageByIndex(index: number): Stage {
   return STAGES[Math.max(0, Math.min(STAGES.length - 1, index))]!;
-}
-
-export function stageIndex(stage: Stage): number {
-  return STAGES.indexOf(stage);
 }
 
 interface ApiError {

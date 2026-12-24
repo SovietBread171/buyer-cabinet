@@ -279,6 +279,8 @@ describe('API кабинета покупателя', () => {
     expect(document.openapi).toBe('3.1.0');
     expect(Object.keys(document.paths)).toEqual(
       expect.arrayContaining([
+        '/api/health',
+        '/api/openapi.json',
         '/api/orders/{number}',
         '/api/orders/{number}/invoice.pdf',
         '/api/orders/{number}/notifications/read',
@@ -291,6 +293,58 @@ describe('API кабинета покупателя', () => {
     const ui = await app.inject({ method: 'GET', url: '/api/docs' });
     expect(ui.statusCode).toBe(200);
     expect(ui.body).toContain('Swagger UI');
+  });
+
+  it('документирует заголовки сессии, форматы ответов и все этапы', async () => {
+    const response = await app.inject('/api/openapi.json');
+    const { paths, components } = response.json();
+    const prefix = '/api/orders/{number}';
+    for (const [path, methods] of Object.entries(paths)) {
+      if (!path.startsWith(prefix)) continue;
+      for (const [method, operation] of Object.entries(methods as Record<string, unknown>)) {
+        expect(operation).toMatchObject({
+          parameters: expect.arrayContaining([
+            expect.objectContaining({ name: 'number', in: 'path', required: true }),
+            expect.objectContaining({ name: 'x-demo-session', in: 'header', required: method === 'post' }),
+          ]),
+        });
+      }
+    }
+    const pdf = paths[prefix + '/invoice.pdf'].get.responses[200];
+    expect(pdf.content['application/pdf'].schema.format).toBe('binary');
+    expect(pdf.headers['Content-Disposition']).toBeDefined();
+    const schema = components.schemas.OrderView;
+    expect(schema.properties.stage.enum).toEqual([...STAGES]);
+    for (const stage of STAGES) {
+      const { order } = (await move('contract-session', stage)).json();
+      expect(Object.keys(schema.properties)).toEqual(expect.arrayContaining(Object.keys(order)));
+      expect(schema.properties.summaryLabel.enum).toContain(order.summaryLabel);
+    }
+  });
+
+  it('выдаёт одну сессию на страницу Swagger и разделяет посетителей', async () => {
+    const readExamples = async () => {
+      const { paths } = (await app.inject('/api/docs/json')).json();
+      const prefix = '/api/orders/{number}';
+      const operations = [paths[prefix].get, paths[prefix + '/demo-state'].post, paths[prefix + '/demo-reset'].post];
+      return operations.map(op => op.parameters.find((p: { name: string }) => p.name === 'x-demo-session').example);
+    };
+    const first = await readExamples();
+    expect(new Set(first).size).toBe(1);
+    expect(first[0]).toMatch(/^[a-z0-9-]{36}$/);
+    expect((await readExamples())[0]).not.toBe(first[0]);
+  });
+
+  it('не создаёт сессию при чтении и запрещает сброс с чужого сайта', async () => {
+    const session = 'read-only-session';
+    await getOrder(session);
+    expect(db.prepare('SELECT id FROM demo_sessions WHERE id = ?').get(session)).toBeUndefined();
+    const response = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-reset',
+      headers: { ...asUser(session), origin: 'https://other.example' },
+    });
+    expect(response.statusCode).toBe(403);
   });
 
   it('сообщает о здоровье сервиса', async () => {

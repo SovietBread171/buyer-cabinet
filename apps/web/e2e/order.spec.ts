@@ -406,8 +406,9 @@ test.describe('страница позиции', () => {
     await page.locator('.item', { hasText: 'Труба ПВХ Sinikon' }).locator('a').click();
     await expect(page).toHaveURL(/#item-1$/);
 
-    const product = normalize(await page.locator('#product').innerText());
-    expect(product).toContain('Позиция 1 из 10');
+    const detail = page.locator('#product');
+    await expect(detail).toContainText('Позиция 1 из 10');
+    const product = normalize(await detail.innerText());
     expect(product).toContain('Исходный запрос');
     expect(product).toContain('2 038 ₽');
     expect(product).toContain('16 304 ₽');

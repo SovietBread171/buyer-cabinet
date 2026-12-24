@@ -17,10 +17,6 @@ export const config = {
   dbPath: process.env.DATABASE_PATH ?? path.join(REPO_ROOT, 'apps/api/data/cabinet.db'),
   materialsDir: process.env.MATERIALS_DIR ?? path.join(REPO_ROOT, 'materials'),
   fontsDir: process.env.FONTS_DIR ?? path.join(REPO_ROOT, 'apps/api/assets/fonts'),
-  /**
-   * Демо-режим: разрешает переключение состояний заявки через API.
-   * В прототипе включён; в реальном продукте такие ручки закрываются правами доступа.
-   */
   demoMode: bool(process.env.DEMO_MODE, true),
   /** Источники, которым разрешены запросы из браузера. */
   corsOrigins: (process.env.CORS_ORIGINS ?? 'http://localhost:3000,http://127.0.0.1:3000')

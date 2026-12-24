@@ -72,8 +72,6 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   const itemCount = view.items.length;
   const unread = view.notifications.unreadCount;
 
-  // --- Переключение этапов -------------------------------------------------
-
   const goToStage = useCallback(async (index: number) => {
     setError(null);
     try {
@@ -104,14 +102,6 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     }
   }, []);
 
-  const advanceTo = useCallback(
-    async (stage: Stage) => {
-      await advance(STAGES.indexOf(stage));
-    },
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-    [goToStage],
-  );
-
   const advance = useCallback(
     async (index: number) => {
       setDialog(null);
@@ -124,24 +114,31 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     [goToStage],
   );
 
-  // --- Демо-воспроизведение ------------------------------------------------
-
   useEffect(() => {
     if (!playing) return;
-    const timer = window.setInterval(() => {
-      const next = stageRef.current + 1;
-      if (next > LAST_STAGE) {
-        setPlaying(false);
-        return;
-      }
-      void (async () => {
+    const next = view.stageIndex + 1;
+    if (next > LAST_STAGE) {
+      setPlaying(false);
+      return;
+    }
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      try {
         const updated = await applyStage(stageByIndex(next));
+        if (cancelled) return;
         setView(updated);
         if (next === LAST_STAGE) setPlaying(false);
-      })();
+      } catch (cause) {
+        if (cancelled) return;
+        setPlaying(false);
+        setError(cause instanceof Error ? cause.message : 'Не удалось сменить этап');
+      }
     }, PLAY_INTERVAL);
-    return () => window.clearInterval(timer);
-  }, [playing]);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [playing, view.stageIndex]);
 
   useEffect(() => {
     const onVisibility = () => {
@@ -170,8 +167,6 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   }, [playing, paused]);
 
   const playLabel = playing ? 'Пауза' : paused ? 'Продолжить' : 'Демо';
-
-  // --- Маршрутизация по хэшу -------------------------------------------------
 
   useEffect(() => {
     const apply = () => {
@@ -257,8 +252,6 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     list.scrollLeft += box.left - listBox.left - (list.clientWidth - box.width) / 2;
   }, [view.stage, view.stageIndex, route.name]);
 
-  // --- Поиск по позициям -----------------------------------------------------
-
   const normalizedTerm = normalize(term.trim());
 
   const filtered = useMemo(
@@ -289,8 +282,6 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
     ? `${normalizedTerm ? 'По запросу ' : qty === 9 ? 'За 9 позиций ' : 'Итого '}${formatMoney(filteredSum)}`
     : '';
 
-  // --- Диалоги -----------------------------------------------------------------
-
   useEffect(() => {
     const node = dialogRef.current;
     if (!node) return;
@@ -312,11 +303,10 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       try {
         setView(await markNotificationsRead());
       } catch {
-        // счётчик просто останется — ручка не критичная для просмотра
+        // При ошибке оставляем уведомления непрочитанными.
       }
     })();
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [dialog]);
+  }, [dialog, view.notifications]);
 
   const dialogTitle =
     dialog === 'payer'
@@ -324,7 +314,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       : dialog === 'notifications'
       ? 'Уведомления'
       : dialog === 'confirm'
-        ? view.stageIndex === 4
+        ? view.stage === 'awaiting_payment'
           ? 'Оплатить счёт?'
           : 'Подтвердить предложение?'
         : dialog === 'invoice'
@@ -778,7 +768,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
             <ConfirmDialog
               view={view}
               onCancel={() => setDialog(null)}
-              onConfirm={() => void advanceTo(view.action.targetStage as Stage)}
+              onConfirm={() => void advance(STAGES.indexOf(view.action.targetStage as Stage))}
             />
           ) : null}
           {dialog === 'invoice' ? (
@@ -912,6 +902,7 @@ function ProductPage({
   if (!item) return <section id="product" hidden />;
 
   const { page } = item;
+  const { action } = page;
   const previous = index !== null && index > 0 ? view.items[index - 1] : null;
   const next = index !== null && index < view.items.length - 1 ? view.items[index + 1] : null;
 
@@ -965,13 +956,13 @@ function ProductPage({
             )}
           </dl>
           {page.note ? <p>{page.note}</p> : null}
-          {page.action ? (
+          {action ? (
             <button
               id="agree"
               className="primary"
-              onClick={() => void onAgree(view.stageIndex === 2 ? 3 : 3)}
+              onClick={() => void onAgree(STAGES.indexOf(action.targetStage))}
             >
-              {page.action.label}
+              {action.label}
             </button>
           ) : null}
           <div className="neighbors">
@@ -1003,7 +994,7 @@ function ConfirmDialog({
   onCancel: () => void;
   onConfirm: () => void;
 }) {
-  const paying = view.stageIndex === 4;
+  const paying = view.stage === 'awaiting_payment';
 
   if (paying) {
     return (

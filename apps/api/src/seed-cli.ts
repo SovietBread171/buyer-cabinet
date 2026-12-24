@@ -1,8 +1,3 @@
-/**
- * Сброс демо-данных к исходному состоянию из материалов задания:
- *   pnpm seed
- * Пересоздаёт базу из materials/order.json и чистит демо-сессии посетителей.
- */
 import { DEFAULT_STAGE } from '@buyer-cabinet/shared';
 import { config } from './config';
 import { openDb } from './db';

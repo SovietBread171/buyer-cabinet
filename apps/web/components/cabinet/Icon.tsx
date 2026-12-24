@@ -1,9 +1,5 @@
 import type { SVGProps } from 'react';
 
-/**
- * Иконки макета: тот же набор путей, что в макете, чтобы контур и толщина
- * штриха совпадали. Размер задаётся классом `.icon` из style.css.
- */
 export const ICON_PATHS = {
   print: 'M6 8V3h12v5M6 17H2V8h20v9h-4M6 14h12v7H6zM17 11h1',
   building: 'M4 21V3h11v18M15 9h5v12M2 21h20M8 7h3M8 11h3M8 15h3',
@@ -50,7 +46,6 @@ export function Icon({ name, ...rest }: { name: IconName } & SVGProps<SVGSVGElem
   );
 }
 
-/** Логотип из макета (шапка и favicon). */
 export function Logo() {
   return (
     <svg

@@ -1,15 +1,35 @@
-
+import { PAYMENT_STATES, STAGES, STAGE_META } from '@buyer-cabinet/shared';
 import type { OpenAPIV3_1 } from 'openapi-types';
 
-/**
- * JSON-схемы для OpenAPI: документация ручек и одновременно сериализация
- * ответов Fastify. Схемы повторяют типы `OrderView` из `@buyer-cabinet/shared`.
- *
- * `satisfies` сохраняет строковые литералы (нужны типам Fastify) и запрещает
- * случайные опечатки в названиях полей.
- */
-
 type Schema = OpenAPIV3_1.SchemaObject;
+
+export const sessionHeader = 'x-demo-session';
+
+export function sessionHeaders(required: boolean) {
+  return {
+    type: 'object',
+    required: required ? [sessionHeader] : [],
+    properties: {
+      [sessionHeader]: {
+        type: 'string',
+        pattern: '^[A-Za-z0-9_-]{8,64}$',
+        description: 'Идентификатор демонстрации. Используйте одно значение во всех запросах. От 8 до 64 латинских букв, цифр, дефисов или подчёркиваний.',
+        examples: ['demo-853933'],
+      },
+    },
+  };
+}
+
+export const invoiceResponse = {
+  description: 'Учебный PDF в рублях. Имя файла содержит номер и версию счёта.',
+  headers: {
+    'Content-Disposition': { type: 'string', example: 'attachment; filename="DEMO-853933-v1.pdf"' },
+    'Cache-Control': { type: 'string', example: 'no-store' },
+  },
+  content: {
+    'application/pdf': { schema: { type: 'string', format: 'binary' } },
+  },
+};
 
 const nullableString = { type: ['string', 'null'] as ['string', 'null'] };
 
@@ -51,25 +71,14 @@ export const orderViewSchema = {
   type: 'object',
   description: 'Представление заявки: всё, что видит покупатель на странице',
   additionalProperties: true,
-  required: ['number', 'stage', 'items', 'route', 'notifications'],
+  required: ['number', 'stage', 'items', 'route', 'notifications', 'payer', 'payment', 'invoice', 'totalKopecks', 'matchedCount', 'pendingCount'],
   properties: {
     number: { type: 'string', examples: ['853933'] },
     createdAtIso: { type: 'string', format: 'date-time' },
     createdAtLabel: { type: 'string', examples: ['24 декабря 2026'] },
     stage: {
       type: 'string',
-      enum: [
-        'received',
-        'matching',
-        'clarification',
-        'offer_ready',
-        'awaiting_payment',
-        'assembly',
-        'transit_1',
-        'delivered_1',
-        'transit_2',
-        'delivered',
-      ],
+      enum: [...STAGES],
       description: 'Этап маршрута заявки',
     },
     stageIndex: { type: 'integer', minimum: 0, maximum: 9 },
@@ -152,9 +161,9 @@ export const orderViewSchema = {
         },
       },
     },
-    payerVisible: {
+    paymentBlockVisible: {
       type: 'boolean',
-      description: 'Реквизиты плательщика показываются только с этапа оплаты',
+      description: 'Показывать ли инструкцию и банковские реквизиты получателя платежа',
     },
     shippingEta: {
       type: ['string', 'null'],
@@ -186,6 +195,47 @@ export const orderViewSchema = {
           smallLabel: { type: 'string' },
           searchText: { type: 'string' },
           batchIndex: { type: 'integer', enum: [0, 1] },
+          shippingEta: {
+            type: ['string', 'null'],
+            description: 'Срок отгрузки после оплаты. До подбора товара значение равно null.',
+            examples: ['2-3 рабочих дня после оплаты'],
+          },
+          shippingLabel: { type: 'string', enum: ['Отгрузка', 'Отгружено'] },
+          offer: {
+            type: ['object', 'null'],
+            description: 'Вариант поставщика. До согласования может быть виден, но не включён в итог.',
+            properties: {
+              name: { type: 'string' },
+              sku: { type: 'string' },
+              unitPriceKopecks: { type: 'integer' },
+              unitPriceLabel: { type: 'string' },
+              lineTotalKopecks: { type: 'integer' },
+              lineTotalLabel: { type: 'string' },
+            },
+          },
+          page: {
+            type: 'object',
+            description: 'Подробности позиции и доступное действие покупателя.',
+            properties: {
+              heading: { type: 'string' },
+              skuLabel: nullableString,
+              priceLabel: nullableString,
+              totalLabel: nullableString,
+              shippingLabel: { type: 'string' },
+              shippingValue: { type: 'string' },
+              deliveryLabel: { type: 'string' },
+              deliveryValue: { type: 'string' },
+              statusLabel: nullableString,
+              note: nullableString,
+              action: {
+                type: ['object', 'null'],
+                properties: {
+                  label: { type: 'string' },
+                  targetStage: { type: 'string', enum: [...STAGES] },
+                },
+              },
+            },
+          },
           deliveryLabel: { type: 'string', enum: ['Доставка', 'Доставлено'] },
           deliveryValue: { type: 'string', examples: ['30 декабря', 'Уточняется'] },
           deliveryIso: nullableString,
@@ -213,17 +263,28 @@ export const orderViewSchema = {
     },
     matchedCount: { type: 'integer' },
     pendingCount: { type: 'integer' },
-    totalKopecks: { type: 'integer', examples: [13178600] },
+    totalKopecks: { type: 'integer', description: 'Сумма подобранных позиций в копейках', examples: [13178600] },
     totalLabel: { type: 'string', examples: ['131 786 ₽'] },
-    summaryLabel: { type: 'string', enum: ['Итого', 'За 9 позиций', 'Оплачено'] },
+    summaryLabel: { type: 'string', enum: [...new Set(STAGES.map(stage => STAGE_META[stage].summaryLabel))] },
     amountLabel: { type: 'string', examples: ['131 786 ₽', 'В расчёте'] },
     countLabel: { type: 'string', examples: ['Подобрано 9 из 10'] },
     info: { type: 'string', description: 'Пояснение к итогу на текущем этапе' },
+    notice: {
+      type: ['object', 'null'],
+      description: 'Запрос на уточнение позиции.',
+      properties: {
+        visible: { type: 'boolean' },
+        title: { type: 'string' },
+        text: { type: 'string' },
+        itemId: { type: 'integer' },
+      },
+    },
     action: {
       type: 'object',
       additionalProperties: true,
       properties: {
         visible: { type: 'boolean' },
+        targetStage: { type: ['string', 'null'], enum: [...STAGES, null] },
         label: { type: 'string', examples: ['Подтвердить предложение'] },
       },
     },
@@ -246,7 +307,7 @@ export const orderViewSchema = {
       properties: {
         state: {
           type: 'string',
-          enum: ['not_issued', 'provisional', 'awaiting_payment', 'paid', 'refunded'],
+          enum: [...PAYMENT_STATES],
         },
         title: { type: 'string' },
         short: { type: 'string' },
@@ -283,6 +344,7 @@ export const orderViewSchema = {
         kpp: { type: 'string', examples: ['000000000'] },
         address: { type: 'string' },
         email: { type: 'string' },
+        note: { type: 'string' },
         isFictional: { type: 'boolean' },
       },
     },

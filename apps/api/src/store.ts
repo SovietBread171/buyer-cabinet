@@ -1,7 +1,5 @@
 import {
   DEFAULT_STAGE,
-  STAGE_META,
-  STAGES,
   lineTotalKopecks,
   type OrderItemRecord,
   type OrderRecord,
@@ -118,7 +116,7 @@ function toItemRecord(row: ItemRow): OrderItemRecord {
  * Заполняет базу учебными данными из materials/order.json.
  * Идемпотентно: если заявка уже есть, ничего не меняет.
  */
-export function seedOrder(db: Db, now: Date = new Date()): void {
+export function seedOrder(db: Db): void {
   const record = readMaterialsOrder();
   const existing = db.prepare('SELECT number FROM orders WHERE number = ?').get(record.number);
   if (existing) return;
@@ -186,17 +184,13 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
       );
     }
   });
-
-  void now;
 }
 
-// --- Демо-сессии -------------------------------------------------------------
-
 /** Состояние посетителя. Первое обращение всегда открывает учебный этап. */
-export function getSession(db: Db, sessionId: string, now: Date = new Date()): DemoSession {
+export function getSession(db: Db, sessionId: string, number: string): DemoSession {
   const row = db
-    .prepare('SELECT id, stage, notifications_read_at, payment_confirmed_at FROM demo_sessions WHERE id = ?')
-    .get(sessionId) as unknown as SessionRow | undefined;
+    .prepare('SELECT id, stage, notifications_read_at, payment_confirmed_at FROM demo_sessions WHERE id = ? AND order_number = ?')
+    .get(sessionId, number) as unknown as SessionRow | undefined;
 
   if (row) {
     return {
@@ -207,13 +201,6 @@ export function getSession(db: Db, sessionId: string, now: Date = new Date()): D
     };
   }
 
-  const stamp = now.toISOString();
-  db.prepare(`
-    INSERT INTO demo_sessions (id, order_number, stage, notifications_read_at, payment_confirmed_at,
-      created_at, updated_at)
-    VALUES (?, ?, ?, NULL, NULL, ?, ?)
-  `).run(sessionId, ORDER_NUMBER_PLACEHOLDER, DEFAULT_STAGE, stamp, stamp);
-
   return {
     id: sessionId,
     stage: DEFAULT_STAGE,
@@ -222,50 +209,17 @@ export function getSession(db: Db, sessionId: string, now: Date = new Date()): D
   };
 }
 
-/** Номер заявки в прототипе один; храним его в сессии для полноты модели. */
-const ORDER_NUMBER_PLACEHOLDER = '853933';
-
-export function isValidStage(stage: string): stage is Stage {
-  return (STAGES as readonly string[]).includes(stage);
+export function saveSession(db: Db, number: string, session: DemoSession): void {
+  const stamp = new Date().toISOString();
+  db.prepare(`
+    INSERT INTO demo_sessions (id, order_number, stage, notifications_read_at, payment_confirmed_at,
+      created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?)
+    ON CONFLICT(id) DO UPDATE SET
+      order_number = excluded.order_number,
+      stage = excluded.stage,
+      notifications_read_at = excluded.notifications_read_at,
+      payment_confirmed_at = excluded.payment_confirmed_at,
+      updated_at = excluded.updated_at
+  `).run(session.id, number, session.stage, session.notificationsReadAt, session.paymentConfirmedAt, stamp, stamp);
 }
-
-export function setSessionStage(db: Db, sessionId: string, stage: Stage, now: Date = new Date()): void {
-  // Новый этап — новые уведомления и снятое подтверждение оплаты.
-  db.prepare(
-    `UPDATE demo_sessions
-       SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
-     WHERE id = ?`,
-  ).run(stage, now.toISOString(), sessionId);
-}
-
-export function markNotificationsRead(db: Db, sessionId: string, readAt: string | null, now: Date = new Date()): void {
-  if (readAt === null) return;
-  db.prepare('UPDATE demo_sessions SET notifications_read_at = ?, updated_at = ? WHERE id = ?').run(
-    readAt,
-    now.toISOString(),
-    sessionId,
-  );
-}
-
-/**
- * Покупатель подтвердил оплату счёта. Деньги при этом не двигаются: компания
- * сверяет поступление, поэтому этап остаётся «Ожидает оплаты».
- */
-export function markPaymentConfirmed(db: Db, sessionId: string, now: Date = new Date()): void {
-  db.prepare('UPDATE demo_sessions SET payment_confirmed_at = ?, updated_at = ? WHERE id = ?').run(
-    now.toISOString(),
-    now.toISOString(),
-    sessionId,
-  );
-}
-
-/** Возврат к исходным данным учебной заявки. */
-export function resetSession(db: Db, sessionId: string, now: Date = new Date()): void {
-  db.prepare(
-    `UPDATE demo_sessions
-       SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
-     WHERE id = ?`,
-  ).run(DEFAULT_STAGE, now.toISOString(), sessionId);
-}
-
-export { STAGE_META };

@@ -18,7 +18,7 @@ COPY packages/shared/package.json packages/shared/
 COPY apps/api/package.json apps/api/
 COPY apps/web/package.json apps/web/
 
-RUN pnpm install --frozen-lockfile --filter @buyer-cabinet/api... --filter @buyer-cabinet/shared...
+RUN pnpm install --prod --frozen-lockfile --filter @buyer-cabinet/api...
 
 # Затем исходники и учебные данные.
 COPY packages/shared packages/shared

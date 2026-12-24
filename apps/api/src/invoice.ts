@@ -216,7 +216,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
     doc.registerFont('regular', FONTS.regular);
     doc.registerFont('bold', FONTS.bold);
 
-    // --- Шапка ---
     drawText(doc, 'УЧЕБНЫЙ СЧЁТ', {
       x: LAYOUT.textLeft,
       baseline: LAYOUT.titleBaseline,
@@ -232,7 +231,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       color: COLORS.body,
     });
 
-    // --- Плашка «вымышленные данные» ---
     doc
       .rect(LAYOUT.tableLeft, LAYOUT.warningBox.top, LAYOUT.tableWidth, LAYOUT.warningBox.height)
       .lineWidth(0.5)
@@ -245,7 +243,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       color: COLORS.body,
     });
 
-    // --- Стороны и реквизиты ---
     const recipient = view.payment.recipient;
     const partyLines = [
       'Поставщик: ООО Учебный поставщик (вымышленная организация).',
@@ -266,7 +263,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       });
     });
 
-    // --- Таблица позиций ---
     // Смещается вслед за блоком реквизитов: строк может быть больше или меньше.
     const headerTop =
       LAYOUT.party.firstBaseline + (partyLines.length - 1) * LAYOUT.party.leading + LAYOUT.party.gapAfter;
@@ -339,7 +335,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       rowBaseline = lastLine + LAYOUT.rows.height;
     });
 
-    // --- Итог ---
     let cursor = separatorY + LAYOUT.totalGap;
     drawText(doc, `Итого к оплате: ${formatKopecksPlain(view.totalKopecks)} руб.`, {
       x: LAYOUT.textLeft,
@@ -351,7 +346,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       align: 'right',
     });
 
-    // --- Примечания ---
     const noteWidth = LAYOUT.textRight - LAYOUT.textLeft;
     cursor += LAYOUT.noteGap;
     drawText(doc, 'Учебная сумма; отдельное начисление НДС не предусмотрено.', {
@@ -396,7 +390,6 @@ export function renderInvoicePdf(view: OrderView): Promise<Buffer> {
       leading: LAYOUT.rows.lineLeading,
     });
 
-    // --- Колонтитул ---
     drawText(doc, 'Учебный документ / Вымышленные реквизиты / Не для реальных платежей', {
       x: LAYOUT.footerLeft,
       baseline: LAYOUT.footerBaseline,

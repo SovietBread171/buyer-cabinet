@@ -175,9 +175,50 @@ header .wrap.line {
 }
 
 #payInfo .requisites dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 10px;
   text-align: right;
   font-variant-numeric: tabular-nums;
+}
+
+#payInfo .requisites dd span {
   overflow-wrap: anywhere;
+}
+
+/* Копирование реквизитов — одинаково в блоке оплаты и в диалоге плательщика. */
+.copyBtn {
+  flex: none;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.copyBtn:hover {
+  background: #dfecee;
+}
+
+.copyIcon {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border-radius: 8px;
+}
+
+.copyIcon svg {
+  width: 15px;
+  height: 15px;
+}
+
+#payInfo > .copyBtn {
+  width: 100%;
+  margin-top: 12px;
+  padding: 9px 10px;
+  font-size: 13px;
 }
 
 #payInfo .payerLine {
@@ -464,18 +505,8 @@ button.primary:hover {
   overflow-wrap: anywhere;
 }
 
-.copyFields button {
+.copyFields .copyBtn {
   flex: none;
-  padding: 5px 9px;
-  border-radius: 8px;
-  background: var(--soft);
-  color: var(--brand);
-  font-size: 12px;
-  font-weight: 600;
-}
-
-.copyFields button:hover {
-  background: #dfecee;
 }
 
 /* --- Срок отгрузки в строке позиции --------------------------------------- */

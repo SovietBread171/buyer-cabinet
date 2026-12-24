@@ -315,6 +315,20 @@ test.describe('состояния маршрута', () => {
     // Скачать счёт можно, но это не обязательный шаг.
     await expect(page.locator('#download')).toBeVisible();
 
+    // Реквизиты для оплаты копируются — по полю и все сразу.
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+    const copyButtons = page.locator('#payInfo .copyBtn');
+    expect(await copyButtons.count()).toBeGreaterThanOrEqual(5);
+    await copyButtons.first().click();
+    await expect(copyButtons.first()).toHaveAttribute('title', 'Скопировано');
+    expect(await page.evaluate(() => navigator.clipboard.readText())).toContain('0000000001');
+
+    await page.locator('#payInfo > .copyBtn').click();
+    await expect(page.locator('#payInfo > .copyBtn')).toContainText('Скопировано');
+    const all = await page.evaluate(() => navigator.clipboard.readText());
+    expect(all).toContain('40702810000000000001');
+    expect(all).toContain('Оплата счёта № DEMO-853933');
+
     // Подтверждение оплаты меняет кнопку на статус, этап остаётся прежним.
     await page.click('#paid');
     await expect(page.locator('.paidConfirmed')).toContainText('Вы подтвердили оплату');

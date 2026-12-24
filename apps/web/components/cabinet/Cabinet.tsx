@@ -597,35 +597,83 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                     <dl className="requisites">
                       <div>
                         <dt>Получатель</dt>
-                        <dd>{view.payment.recipient.name}</dd>
+                        <dd>
+                          <span>{view.payment.recipient.name}</span>
+                        </dd>
                       </div>
                       <div>
                         <dt>ИНН / КПП</dt>
                         <dd>
-                          {view.payment.recipient.inn} / {view.payment.recipient.kpp}
+                          <span>
+                            {view.payment.recipient.inn} / {view.payment.recipient.kpp}
+                          </span>
+                          <CopyButton
+                            compact
+                            label="Копировать ИНН и КПП"
+                            text={`${view.payment.recipient.inn} / ${view.payment.recipient.kpp}`}
+                          />
                         </dd>
                       </div>
                       <div>
                         <dt>Банк</dt>
-                        <dd>{view.payment.recipient.bank}</dd>
+                        <dd>
+                          <span>{view.payment.recipient.bank}</span>
+                        </dd>
                       </div>
                       <div>
                         <dt>БИК</dt>
-                        <dd>{view.payment.recipient.bik}</dd>
+                        <dd>
+                          <span>{view.payment.recipient.bik}</span>
+                          <CopyButton compact label="Копировать БИК" text={view.payment.recipient.bik} />
+                        </dd>
                       </div>
                       <div>
                         <dt>Р/с</dt>
-                        <dd>{view.payment.recipient.account}</dd>
+                        <dd>
+                          <span>{view.payment.recipient.account}</span>
+                          <CopyButton
+                            compact
+                            label="Копировать расчётный счёт"
+                            text={view.payment.recipient.account}
+                          />
+                        </dd>
                       </div>
                       <div>
                         <dt>Сумма</dt>
-                        <dd>{formatMoney(view.totalKopecks)}</dd>
+                        <dd>
+                          <span>{formatMoney(view.totalKopecks)}</span>
+                          <CopyButton
+                            compact
+                            label="Копировать сумму"
+                            text={String(view.totalKopecks / 100)}
+                          />
+                        </dd>
                       </div>
                       <div>
                         <dt>Назначение</dt>
-                        <dd>{view.payment.purpose}</dd>
+                        <dd>
+                          <span>{view.payment.purpose}</span>
+                          <CopyButton
+                            compact
+                            label="Копировать назначение платежа"
+                            text={view.payment.purpose}
+                          />
+                        </dd>
                       </div>
                     </dl>
+
+                    <CopyButton
+                      label="Скопировать реквизиты для оплаты"
+                      text={[
+                        `Получатель: ${view.payment.recipient.name}`,
+                        `ИНН/КПП: ${view.payment.recipient.inn} / ${view.payment.recipient.kpp}`,
+                        `Банк: ${view.payment.recipient.bank}`,
+                        `БИК: ${view.payment.recipient.bik}`,
+                        `Р/с: ${view.payment.recipient.account}`,
+                        `Сумма: ${formatMoney(view.totalKopecks)}`,
+                        `Назначение платежа: ${view.payment.purpose}`,
+                      ].join('\n')}
+                    />
 
                     <p className="payerLine">
                       Плательщик: {view.payer.name}, ИНН {view.payer.inn}
@@ -1040,9 +1088,53 @@ function InvoiceDialog({
   );
 }
 
-function PayerDialog({ view }: { view: OrderView }) {
-  const [copied, setCopied] = useState<string | null>(null);
+/**
+ * Кнопка «Копировать» с подтверждением. Одна на все места, где показываются
+ * реквизиты: диалог плательщика и блок оплаты.
+ */
+function CopyButton({
+  text,
+  label,
+  compact = false,
+}: {
+  text: string;
+  label?: string;
+  compact?: boolean;
+}) {
+  const [copied, setCopied] = useState(false);
 
+  const copy = () => {
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(true);
+        window.setTimeout(() => setCopied(false), 1400);
+      },
+      () => undefined,
+    );
+  };
+
+  if (compact) {
+    return (
+      <button
+        type="button"
+        className="copyBtn copyIcon"
+        onClick={copy}
+        aria-label={label ?? 'Копировать'}
+        title={copied ? 'Скопировано' : (label ?? 'Копировать')}
+      >
+        <Icon name={copied ? 'check' : 'copy'} />
+      </button>
+    );
+  }
+
+  return (
+    <button type="button" className="copyBtn" onClick={copy}>
+      {copied ? 'Скопировано' : (label ?? 'Копировать')}
+    </button>
+  );
+}
+
+function PayerDialog({ view }: { view: OrderView }) {
   const rows: Array<{ key: string; label: string; value: string }> = [
     { key: 'name', label: 'Наименование', value: view.payer.name },
     { key: 'inn', label: 'ИНН', value: view.payer.inn },
@@ -1050,16 +1142,6 @@ function PayerDialog({ view }: { view: OrderView }) {
     { key: 'address', label: 'Адрес', value: view.payer.address },
     { key: 'email', label: 'Email', value: view.payer.email },
   ];
-
-  const copy = (key: string, text: string) => {
-    void navigator.clipboard?.writeText(text).then(
-      () => {
-        setCopied(key);
-        window.setTimeout(() => setCopied((current) => (current === key ? null : current)), 1400);
-      },
-      () => undefined,
-    );
-  };
 
   const all = rows.map((row) => `${row.label}: ${row.value}`).join('\n');
 
@@ -1071,18 +1153,16 @@ function PayerDialog({ view }: { view: OrderView }) {
             <dt>{row.label}</dt>
             <dd>
               <span>{row.value}</span>
-              <button type="button" onClick={() => copy(row.key, row.value)}>
-                {copied === row.key ? 'Скопировано' : 'Копировать'}
-              </button>
+              <CopyButton text={row.value} />
             </dd>
           </div>
         ))}
       </dl>
 
       <div className="actions">
-        <button type="button" id="copyAll" onClick={() => copy('all', all)}>
-          {copied === 'all' ? 'Скопировано' : 'Скопировать все реквизиты'}
-        </button>
+        <span id="copyAll">
+          <CopyButton text={all} label="Скопировать все реквизиты" />
+        </span>
       </div>
 
       <p className="payNote">Учебные реквизиты — вымышленные, не для реальных платежей.</p>

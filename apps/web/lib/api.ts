@@ -1,12 +1,20 @@
 import { cache } from 'react';
+import { cookies } from 'next/headers';
 import type { OrderView } from '@buyer-cabinet/shared';
 import { API_URL, ORDER_NUMBER } from './config';
 
+/** Имя cookie с идентификатором демо-сессии посетителя. */
+export const SESSION_COOKIE = 'demo_session';
+
 /** Серверный запрос представления заявки. Кэш отключён: этап меняется. */
 export const getOrderView = cache(async (): Promise<OrderView> => {
+  const sessionId = (await cookies()).get(SESSION_COOKIE)?.value;
   const response = await fetch(`${API_URL}/api/orders/${ORDER_NUMBER}`, {
     cache: 'no-store',
-    headers: { accept: 'application/json' },
+    headers: {
+      accept: 'application/json',
+      ...(sessionId ? { 'x-demo-session': sessionId } : {}),
+    },
   });
 
   if (!response.ok) {

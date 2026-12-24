@@ -15,6 +15,7 @@ import {
   confirmPayment,
   invoiceUrl,
   markNotificationsRead,
+  resetStage,
   stageByIndex,
 } from '@/lib/client-api';
 import { Icon, Logo, type IconName } from './Icon';
@@ -80,6 +81,17 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
       setView(next);
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : 'Не удалось сменить этап');
+    }
+  }, []);
+
+  const resetDemo = useCallback(async () => {
+    setError(null);
+    setPlaying(false);
+    try {
+      setView(await resetStage());
+      setDemoOpen(false);
+    } catch (cause) {
+      setError(cause instanceof Error ? cause.message : 'Не удалось вернуть исходные данные');
     }
   }, []);
 
@@ -307,7 +319,9 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
   }, [dialog]);
 
   const dialogTitle =
-    dialog === 'notifications'
+    dialog === 'payer'
+      ? 'Реквизиты покупателя'
+      : dialog === 'notifications'
       ? 'Уведомления'
       : dialog === 'confirm'
         ? view.stageIndex === 4
@@ -372,6 +386,13 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                 {view.badge}
               </span>
             </div>
+            <div className="payerLine">
+              <span className="copy">{view.payer.name}</span>
+              <button className="payerLink" onClick={() => setDialog('payer')}>
+                Реквизиты <span aria-hidden="true">↗</span>
+              </button>
+            </div>
+
             <div className="sub">
               {view.createdAtLabel} <span>Демо</span>
             </div>
@@ -551,7 +572,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                     </button>
                     <a
                       id="download"
-                      href={view.invoice.path ? invoiceUrl(view.invoice.path) : '#'}
+                      href={view.invoice.path ? invoiceUrl(view.invoice.path, view.stage) : '#'}
                       download={view.invoice.downloadName}
                     >
                       <Icon name="download" />
@@ -560,7 +581,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                   </div>
                 </div>
 
-                {view.payerVisible ? (
+                {view.paymentBlockVisible ? (
                   <div id="payInfo">
                     <small>Как оплатить</small>
                     <p className="due">Оплатите до {view.payment.dueLabel}</p>
@@ -670,6 +691,9 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
                   {scenario.index === view.stageIndex ? <Icon name="check" /> : null}
                 </button>
               ))}
+              <button id="demoReset" onClick={() => void resetDemo()}>
+                Вернуть исходные данные
+              </button>
             </div>
           ) : null}
           <button
@@ -710,6 +734,7 @@ export function Cabinet({ initialView }: { initialView: OrderView }) {
           {dialog === 'notifications' ? (
             <NotificationsDialog view={view} unreadIds={unreadSnapshot} />
           ) : null}
+          {dialog === 'payer' ? <PayerDialog view={view} /> : null}
         </div>
       </dialog>
 
@@ -781,12 +806,14 @@ function ItemRow({ item }: { item: ItemView }) {
       </div>
       <dl className="metrics">
         <div>
-          <dt>{item.deliveryLabel}</dt>
+          <dt>{item.shippingLabel}</dt>
           <dd>
-            {item.deliveryIso ? (
+            {item.shippingEta ? (
+              <span className="eta">{item.shippingEta}</span>
+            ) : item.deliveryIso ? (
               <time dateTime={item.deliveryIso}>{item.deliveryValue}</time>
             ) : (
-              item.deliveryValue
+              'Уточняется'
             )}
           </dd>
         </div>
@@ -872,6 +899,8 @@ function ProductPage({
                 <dd>
                   <b>{page.totalLabel}</b>
                 </dd>
+                <dt>{page.shippingLabel}</dt>
+                <dd>{page.shippingValue}</dd>
                 <dt>{page.deliveryLabel}</dt>
                 <dd>{page.deliveryValue}</dd>
               </>
@@ -1000,13 +1029,63 @@ function InvoiceDialog({
           Печать
         </button>
         <a
-          href={view.invoice.path ? invoiceUrl(view.invoice.path) : '#'}
+          href={view.invoice.path ? invoiceUrl(view.invoice.path, view.stage) : '#'}
           download={downloadName}
         >
           <Icon name="download" />
           Скачать PDF
         </a>
       </div>
+    </>
+  );
+}
+
+function PayerDialog({ view }: { view: OrderView }) {
+  const [copied, setCopied] = useState<string | null>(null);
+
+  const rows: Array<{ key: string; label: string; value: string }> = [
+    { key: 'name', label: 'Наименование', value: view.payer.name },
+    { key: 'inn', label: 'ИНН', value: view.payer.inn },
+    { key: 'kpp', label: 'КПП', value: view.payer.kpp },
+    { key: 'address', label: 'Адрес', value: view.payer.address },
+    { key: 'email', label: 'Email', value: view.payer.email },
+  ];
+
+  const copy = (key: string, text: string) => {
+    void navigator.clipboard?.writeText(text).then(
+      () => {
+        setCopied(key);
+        window.setTimeout(() => setCopied((current) => (current === key ? null : current)), 1400);
+      },
+      () => undefined,
+    );
+  };
+
+  const all = rows.map((row) => `${row.label}: ${row.value}`).join('\n');
+
+  return (
+    <>
+      <dl className="copyFields">
+        {rows.map((row) => (
+          <div key={row.key}>
+            <dt>{row.label}</dt>
+            <dd>
+              <span>{row.value}</span>
+              <button type="button" onClick={() => copy(row.key, row.value)}>
+                {copied === row.key ? 'Скопировано' : 'Копировать'}
+              </button>
+            </dd>
+          </div>
+        ))}
+      </dl>
+
+      <div className="actions">
+        <button type="button" id="copyAll" onClick={() => copy('all', all)}>
+          {copied === 'all' ? 'Скопировано' : 'Скопировать все реквизиты'}
+        </button>
+      </div>
+
+      <p className="payNote">Учебные реквизиты — вымышленные, не для реальных платежей.</p>
     </>
   );
 }

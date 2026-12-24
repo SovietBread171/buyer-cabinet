@@ -403,3 +403,103 @@ button.primary:hover {
 .actions > *:hover {
   background: linear-gradient(#f2f7fa, #e8f0f5);
 }
+
+/* --- Плательщик под номером заявки --------------------------------------- */
+
+.payerLine {
+  flex-basis: 100%;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  margin-top: -6px;
+  color: var(--dim);
+  font-size: 13px;
+}
+
+.payerLine .copy {
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.payerLink {
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: 8px;
+  background: #e4f2ef;
+  color: var(--brand);
+  font-size: 12.5px;
+  font-weight: 600;
+}
+
+.payerLink:hover {
+  background: #cfeae4;
+}
+
+/* --- Реквизиты в диалоге: копирование полей -------------------------------- */
+
+.copyFields {
+  margin: 0 0 4px;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+  font-size: 14px;
+}
+
+.copyFields > div {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 12px;
+  align-items: baseline;
+}
+
+.copyFields dd {
+  display: flex;
+  align-items: baseline;
+  justify-content: flex-end;
+  gap: 10px;
+  text-align: right;
+}
+
+.copyFields dd span {
+  overflow-wrap: anywhere;
+}
+
+.copyFields button {
+  flex: none;
+  padding: 5px 9px;
+  border-radius: 8px;
+  background: var(--soft);
+  color: var(--brand);
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.copyFields button:hover {
+  background: #dfecee;
+}
+
+/* --- Срок отгрузки в строке позиции --------------------------------------- */
+
+.metrics .eta {
+  display: block;
+  white-space: normal;
+  color: var(--ink);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+/* --- Сброс демо-режима ---------------------------------------------------- */
+
+#demoReset {
+  width: 100%;
+  margin-top: 6px;
+  padding: 9px 2px;
+  border-top: 1px solid var(--rule);
+  color: var(--dim);
+  font-size: 13px;
+  font-weight: 600;
+}
+
+#demoReset:hover {
+  color: var(--brand);
+}

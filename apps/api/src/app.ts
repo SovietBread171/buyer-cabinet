@@ -5,22 +5,30 @@ import Fastify, {
   type FastifyError,
   type FastifyInstance,
   type FastifyPluginAsync,
+  type FastifyReply,
+  type FastifyRequest,
 } from 'fastify';
 import { z } from 'zod';
-import { STAGES, buildOrderView, type OrderView, type Stage } from '@buyer-cabinet/shared';
+import { DEFAULT_STAGE, STAGES, buildOrderView, type OrderView, type Stage } from '@buyer-cabinet/shared';
 import { config } from './config';
 import { openDb, type Db } from './db';
 import { renderInvoicePdf } from './invoice';
 import { errorSchema, orderParams, orderViewSchema } from './openapi';
 import {
-  applyStage,
+  getSession,
+  isValidStage,
   loadOrder,
   markNotificationsRead,
   markPaymentConfirmed,
+  resetSession,
   seedOrder,
+  setSessionStage,
 } from './store';
 
 const ORDER_NUMBER_PATTERN = /^\d{4,12}$/;
+/** Идентификатор демо-сессии посетителя: его ставит фронтенд в cookie. */
+const SESSION_HEADER = 'x-demo-session';
+const SESSION_PATTERN = /^[A-Za-z0-9_-]{8,64}$/;
 
 const demoStageBody = z.object({
   stage: z.string().min(1).max(64),
@@ -43,16 +51,50 @@ export interface AppOptions {
   logger?: boolean;
 }
 
-function buildView(db: Db, number: string): OrderView | null {
+function sessionHeader(request: FastifyRequest): string | null {
+  const raw = request.headers[SESSION_HEADER];
+  const value = Array.isArray(raw) ? raw[0] : raw;
+  return value && SESSION_PATTERN.test(value) ? value : null;
+}
+
+/** Эфемерное состояние для запроса без сессии: учебный этап, ничего не сохраняем. */
+function statelessSession() {
+  return { id: '', stage: DEFAULT_STAGE as Stage, notificationsReadAt: null, paymentConfirmedAt: null };
+}
+
+function buildView(db: Db, number: string, stage: Stage, session?: {
+  notificationsReadAt: string | null;
+  paymentConfirmedAt: string | null;
+}): OrderView | null {
   const loaded = loadOrder(db, number);
   if (!loaded) return null;
   return buildOrderView({
     record: loaded.record,
-    stage: loaded.stage,
+    stage,
     createdAt: loaded.createdAt,
-    notificationsReadAt: loaded.notificationsReadAt,
-    paymentConfirmedAt: loaded.paymentConfirmedAt,
+    notificationsReadAt: session?.notificationsReadAt ?? null,
+    paymentConfirmedAt: session?.paymentConfirmedAt ?? null,
   });
+}
+
+/** Представление заявки для посетителя: этап берётся из его демо-сессии. */
+function viewForRequest(db: Db, request: FastifyRequest, number: string): OrderView | null {
+  const sessionId = sessionHeader(request);
+  if (!sessionId) return buildView(db, number, DEFAULT_STAGE);
+  const session = getSession(db, sessionId);
+  return buildView(db, number, session.stage, session);
+}
+
+function requireSession(request: FastifyRequest, reply: FastifyReply): string | null {
+  const sessionId = sessionHeader(request);
+  if (!sessionId) {
+    void reply.code(400).send({
+      error: 'session_required',
+      message: `Нужен заголовок ${SESSION_HEADER}: он отделяет состояние одного посетителя от другого`,
+    });
+    return null;
+  }
+  return sessionId;
 }
 
 export async function buildApp(options: AppOptions = {}): Promise<{ app: FastifyInstance; db: Db }> {
@@ -66,7 +108,7 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
   await app.register(cors, {
     origin: config.corsOrigins,
     methods: ['GET', 'POST', 'OPTIONS'],
-    allowedHeaders: ['Content-Type'],
+    allowedHeaders: ['Content-Type', 'X-Demo-Session'],
     maxAge: 600,
   });
 
@@ -79,9 +121,12 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         title: 'Кабинет покупателя — API',
         description:
           'Прототип кабинета покупателя: заявка, её этапы, счёт и уведомления.\n\n' +
-          'Все данные учебные. Ручка `POST /api/orders/{number}/demo-state` нужна только для ' +
-          'демонстрации состояний: в продукте этапы двигает учётная система, а покупателю ' +
-          'доступны только чтение заявки, скачивание счёта и отметка уведомлений прочитанными.',
+          'Все данные учебные. Состояние демо (этап заявки, прочитанные уведомления, ' +
+          'подтверждение оплаты) хранится **отдельно для каждого посетителя** и определяется ' +
+          'заголовком `X-Demo-Session` — поэтому два проверяющих не мешают друг другу. ' +
+          'Без заголовка отдаётся исходное состояние учебных данных.\n\n' +
+          'Ручки `POST /api/orders/{number}/demo-state` и `.../demo-reset` нужны только для ' +
+          'демонстрации: в продукте этапы двигает учётная система.',
         version: '1.0.0',
       },
       tags: [
@@ -91,7 +136,9 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         { name: 'demo', description: 'Демо-режим прототипа (в продукте отсутствует)' },
         { name: 'service', description: 'Служебные ручки' },
       ],
-      components: { schemas: { OrderView: orderViewSchema, Error: errorSchema } },
+      components: {
+        schemas: { OrderView: orderViewSchema, Error: errorSchema },
+      },
     },
   });
 
@@ -103,13 +150,7 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
 
   app.get(
     '/api/openapi.json',
-    {
-      schema: {
-        tags: ['service'],
-        summary: 'Спецификация OpenAPI в JSON',
-        hide: true,
-      },
-    },
+    { schema: { tags: ['service'], summary: 'Спецификация OpenAPI в JSON', hide: true } },
     async () => app.swagger(),
   );
 
@@ -149,8 +190,9 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         tags: ['order'],
         summary: 'Карточка заявки',
         description:
-          'Отдаёт представление заявки: этап и маршрут, позиции с группировкой по поставкам, ' +
-          'итог, состояние оплаты, счёт, уведомления и реквизиты.',
+          'Отдаёт представление заявки для посетителя: этап и маршрут, позиции с группировкой ' +
+          'по поставкам, итог, состояние оплаты, счёт, уведомления и реквизиты. Этап берётся из ' +
+          'демо-сессии посетителя (заголовок X-Demo-Session); без заголовка — исходные данные.',
         params: orderParams,
         response: {
           200: { ...orderViewSchema, description: 'Представление заявки' },
@@ -164,7 +206,7 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
       if (!ORDER_NUMBER_PATTERN.test(number)) {
         return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
       }
-      const view = buildView(db, number);
+      const view = viewForRequest(db, request, number);
       if (!view) {
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
@@ -172,16 +214,18 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
     },
   );
 
-  /** Счёт в PDF. Документ собирается из текущих данных заявки. */
-  app.get<{ Params: { number: string }; Querystring: { inline?: string } }>(
+  /** Счёт в PDF. Документ собирается из состояния, переданного в запросе. */
+  app.get<{ Params: { number: string }; Querystring: { inline?: string; stage?: string } }>(
     '/api/orders/:number/invoice.pdf',
     {
       schema: {
         tags: ['invoice'],
         summary: 'Счёт на оплату в PDF',
         description:
-          'Файл формируется из текущего состояния заявки: версия v1 — предварительный счёт по ' +
-          'подобранным позициям, v2 — по всем подобранным, v3 — окончательный (после подтверждения).',
+          'Документ формируется из состояния заявки. Чтобы скачанный файл всегда совпадал с тем, ' +
+          'что открыто на экране, страница передаёт этап в параметре `stage` — иначе берётся этап ' +
+          'демо-сессии. Версия счёта определяется этапом: v1 — предварительный по 9 позициям, ' +
+          'v2 — предварительный по 10, v3 — окончательный.',
         params: orderParams,
         querystring: {
           type: 'object',
@@ -191,15 +235,17 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
               description: 'Любое значение — отдать файл для просмотра в браузере, а не на скачивание',
               examples: ['1'],
             },
+            stage: {
+              type: 'string',
+              enum: [...STAGES],
+              description: 'Этап, для которого формируется документ (по умолчанию — этап посетителя)',
+            },
           },
         },
         response: {
-          400: { description: 'Некорректный номер заявки', ...errorSchema },
+          400: { description: 'Некорректный номер заявки или этап', ...errorSchema },
           404: { description: 'Заявка не найдена', ...errorSchema },
-          409: {
-            description: 'Счёт ещё не сформирован (ни одна позиция не подобрана)',
-            ...errorSchema,
-          },
+          409: { description: 'Счёт ещё не сформирован (ни одна позиция не подобрана)', ...errorSchema },
         },
       },
     },
@@ -208,7 +254,16 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
       if (!ORDER_NUMBER_PATTERN.test(number)) {
         return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
       }
-      const view = buildView(db, number);
+
+      const requestedStage = request.query.stage;
+      if (requestedStage !== undefined && !isValidStage(requestedStage)) {
+        return reply.code(400).send({ error: 'bad_request', message: 'Неизвестный этап заявки' });
+      }
+
+      const view = requestedStage
+        ? buildView(db, number, requestedStage)
+        : viewForRequest(db, request, number);
+
       if (!view) {
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
@@ -241,36 +296,40 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         tags: ['notifications'],
         summary: 'Отметить уведомления прочитанными',
         description:
-          'Запоминает время последнего входящего события текущего этапа. Следующее событие ' +
-          'снова считается непрочитанным.',
+          'Запоминает время последнего входящего события текущего этапа в демо-сессии посетителя. ' +
+          'Следующее событие снова считается непрочитанным.',
         params: orderParams,
         response: {
           200: {
             description: 'Заявка с обнулённым счётчиком непрочитанных',
             type: 'object',
+            additionalProperties: true,
             properties: {
               notifications: { type: 'object', additionalProperties: true },
-              order: orderViewSchema,
+              order: { ...orderViewSchema, description: 'Представление заявки' },
             },
           },
-          400: { description: 'Некорректный номер заявки', ...errorSchema },
+          400: { description: 'Нет демо-сессии или некорректный номер', ...errorSchema },
           404: { description: 'Заявка не найдена', ...errorSchema },
         },
       },
     },
     async (request, reply) => {
+      const sessionId = requireSession(request, reply);
+      if (!sessionId) return reply;
+
       const { number } = request.params;
       if (!ORDER_NUMBER_PATTERN.test(number)) {
         return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
       }
-      const view = buildView(db, number);
+      const session = getSession(db, sessionId);
+      const view = buildView(db, number, session.stage, session);
       if (!view) {
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
 
-      const lastIncoming = view.notifications.items[0]?.iso ?? null;
-      markNotificationsRead(db, number, lastIncoming);
-      const updated = buildView(db, number);
+      markNotificationsRead(db, sessionId, view.notifications.items[0]?.iso ?? null);
+      const updated = buildView(db, number, session.stage, getSession(db, sessionId));
 
       return reply
         .header('Cache-Control', 'no-store')
@@ -297,21 +356,23 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
             additionalProperties: true,
             properties: { order: { ...orderViewSchema, description: 'Представление заявки' } },
           },
-          400: { description: 'Некорректный номер заявки', ...errorSchema },
+          400: { description: 'Нет демо-сессии или некорректный номер', ...errorSchema },
           404: { description: 'Заявка не найдена', ...errorSchema },
-          409: {
-            description: 'На этом этапе оплата ещё не запрошена',
-            ...errorSchema,
-          },
+          409: { description: 'На этом этапе оплата ещё не запрошена', ...errorSchema },
         },
       },
     },
     async (request, reply) => {
+      const sessionId = requireSession(request, reply);
+      if (!sessionId) return reply;
+
       const { number } = request.params;
       if (!ORDER_NUMBER_PATTERN.test(number)) {
         return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
       }
-      const view = buildView(db, number);
+
+      const session = getSession(db, sessionId);
+      const view = buildView(db, number, session.stage, session);
       if (!view) {
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
@@ -322,16 +383,15 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         });
       }
 
-      markPaymentConfirmed(db, number);
-      const updated = buildView(db, number);
+      markPaymentConfirmed(db, sessionId);
+      const updated = buildView(db, number, session.stage, getSession(db, sessionId));
       return reply.header('Cache-Control', 'no-store').send({ order: updated });
     },
   );
 
   /**
-   * Переключение демо-этапа заявки.
-   * Только для прототипа: в продукте этапы двигает учётная система,
-   * а такая ручка была бы закрыта правами доступа.
+   * Переключение демо-этапа заявки в сессии посетителя.
+   * Только для прототипа: в продукте этапы двигает учётная система.
    */
   app.post<{ Params: { number: string } }>(
     '/api/orders/:number/demo-state',
@@ -340,8 +400,9 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         tags: ['demo'],
         summary: 'Перевести заявку на другой этап (демо)',
         description:
-          'Ручка прототипа: позволяет увидеть интерфейс на всех десяти этапах. ' +
-          'В продукте её нет. Отключена, если DEMO_MODE=false; принимает только источники из CORS_ORIGINS.',
+          'Ручка прототипа: позволяет увидеть интерфейс на всех десяти этапах. Меняет этап ' +
+          'только в демо-сессии посетителя — другие посетители своих состояний не теряют. ' +
+          'В продукте ручки нет. Отключена, если DEMO_MODE=false.',
         params: orderParams,
         body: demoStageSchema,
         response: {
@@ -353,7 +414,7 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
               order: orderViewSchema,
             },
           },
-          400: { description: 'Ожидается { stage: string }', ...errorSchema },
+          400: { description: 'Ожидается { stage: string } или нет демо-сессии', ...errorSchema },
           403: { description: 'Демо-режим отключён или источник не разрешён', ...errorSchema },
           404: { description: 'Заявка не найдена или неизвестный этап', ...errorSchema },
         },
@@ -368,6 +429,9 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
       if (origin && !config.corsOrigins.includes(origin)) {
         return reply.code(403).send({ error: 'forbidden_origin', message: 'Источник запроса не разрешён' });
       }
+
+      const sessionId = requireSession(request, reply);
+      if (!sessionId) return reply;
 
       const { number } = request.params;
       if (!ORDER_NUMBER_PATTERN.test(number)) {
@@ -389,9 +453,52 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
         return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
       }
 
-      applyStage(db, number, stage);
-      const view = buildView(db, number);
+      getSession(db, sessionId);
+      setSessionStage(db, sessionId, stage);
+      const view = buildView(db, number, stage, getSession(db, sessionId));
       return reply.header('Cache-Control', 'no-store').send({ applied: stage, order: view });
+    },
+  );
+
+  /** Возврат к исходным данным учебной заявки. */
+  app.post<{ Params: { number: string } }>(
+    '/api/orders/:number/demo-reset',
+    {
+      schema: {
+        tags: ['demo'],
+        summary: 'Вернуть заявку к исходным данным (демо)',
+        description:
+          'Сбрасывает этап, отметку о прочтении уведомлений и подтверждение оплаты в демо-сессии ' +
+          'посетителя: заявка снова на этапе учебных данных (9 позиций подобрано, 131 786 ₽).',
+        params: orderParams,
+        response: {
+          200: {
+            description: 'Заявка в исходном состоянии',
+            type: 'object',
+            additionalProperties: true,
+            properties: { order: { ...orderViewSchema, description: 'Представление заявки' } },
+          },
+          400: { description: 'Нет демо-сессии или некорректный номер', ...errorSchema },
+          404: { description: 'Заявка не найдена', ...errorSchema },
+        },
+      },
+    },
+    async (request, reply) => {
+      const sessionId = requireSession(request, reply);
+      if (!sessionId) return reply;
+
+      const { number } = request.params;
+      if (!ORDER_NUMBER_PATTERN.test(number)) {
+        return reply.code(400).send({ error: 'bad_request', message: 'Некорректный номер заявки' });
+      }
+      if (!loadOrder(db, number)) {
+        return reply.code(404).send({ error: 'not_found', message: 'Заявка не найдена' });
+      }
+
+      getSession(db, sessionId);
+      resetSession(db, sessionId);
+      const view = buildView(db, number, DEFAULT_STAGE, getSession(db, sessionId));
+      return reply.header('Cache-Control', 'no-store').send({ order: view });
     },
   );
 
@@ -410,3 +517,5 @@ export async function buildApp(options: AppOptions = {}): Promise<{ app: Fastify
 
   return { app, db };
 }
+
+export { statelessSession };

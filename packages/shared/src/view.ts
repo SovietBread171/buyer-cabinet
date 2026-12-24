@@ -147,6 +147,8 @@ export interface ItemView {
     skuLabel: string | null;
     priceLabel: string | null;
     totalLabel: string | null;
+    shippingLabel: string;
+    shippingValue: string;
     deliveryLabel: string;
     deliveryValue: string;
     statusLabel: string | null;
@@ -155,6 +157,11 @@ export interface ItemView {
   };
   searchText: string;
   batchIndex: 0 | 1;
+  /** Срок отгрузки из учебных данных: «2-3 рабочих дня после оплаты». */
+  shippingEta: string | null;
+  /** Подпись и значение срока отгрузки для строки позиции. */
+  shippingLabel: 'Отгрузка' | 'Отгружено';
+  /** Плановая доставка (демо-сценарий, при оплате 25 декабря). */
   deliveryLabel: 'Доставка' | 'Доставлено';
   deliveryValue: string;
   deliveryIso: string | null;
@@ -199,8 +206,8 @@ export interface OrderView {
     unreadCount: number;
     readAt: string | null;
   };
-  /** Реквизиты плательщика нужны только к оплате — до неё блок скрыт. */
-  payerVisible: boolean;
+  /** Инструкция по оплате и реквизиты получателя — только на этапе оплаты. */
+  paymentBlockVisible: boolean;
   /** Самый длинный срок отгрузки среди подобранных позиций. */
   shippingEta: string | null;
   info: string;
@@ -314,16 +321,17 @@ function buildItems(record: OrderRecord, stageIndex: number, matchedCount: numbe
     const clarifying = stageIndex === 2 && !matched;
     const batch = SCENARIO_BATCHES[batchForItem(item)]!;
     const delivered = stageIndex >= batch.deliveredStage;
-    const unitPrice = matched ? item.unitPriceKopecks : null;
-    const lineTotal = unitPrice === null ? null : lineTotalKopecks(item.quantity, unitPrice);
-    const sku = matched ? skuFor(item) : null;
-    const request = item.clientName;
-
     // Предложение поставщика: у подобранной позиции — из строки заявки,
     // у ожидающей решения — из справочной части (демо-аналог).
     const offerName = item.supplierName ?? item.offer?.supplierName ?? null;
     const offerPrice = item.unitPriceKopecks ?? item.offer?.unitPriceKopecks ?? null;
     const offerSku = item.supplierSku ?? item.offer?.supplierSku ?? null;
+    const offerEta = item.shippingEta ?? item.offer?.shippingEta ?? null;
+
+    const unitPrice = matched ? offerPrice : null;
+    const lineTotal = unitPrice === null ? null : lineTotalKopecks(item.quantity, unitPrice);
+    const sku = matched ? (offerSku ?? `DEMO-${String(item.id).padStart(3, '0')}`) : null;
+    const request = item.clientName;
     const offer =
       offerName !== null && offerPrice !== null && offerSku !== null
         ? {
@@ -345,7 +353,9 @@ function buildItems(record: OrderRecord, stageIndex: number, matchedCount: numbe
       skuLabel: matched ? sku : null,
       priceLabel: matched || asking ? (offer?.unitPriceLabel ?? null) : null,
       totalLabel: matched ? (lineTotal === null ? null : formatMoney(lineTotal)) : (offer?.lineTotalLabel ?? null),
-      deliveryLabel: batchIsDelivered ? 'Доставлено' : 'План доставки',
+      shippingLabel: stageIndex >= batch.sentStage ? 'Отгружено' : 'Срок отгрузки',
+      shippingValue: offerEta ?? 'уточняется',
+      deliveryLabel: batchIsDelivered ? 'Доставлено' : 'Плановая доставка',
       deliveryValue: formatDateLong(batch.iso),
       statusLabel: matched || asking ? null : 'В подборе',
       note: asking
@@ -363,7 +373,7 @@ function buildItems(record: OrderRecord, stageIndex: number, matchedCount: numbe
     return {
       id: item.id,
       request,
-      name: matched ? (item.supplierName ?? request) : request,
+      name: matched ? (offerName ?? request) : request,
       matched,
       clarifying,
       image: `/products/p${item.id}.webp`,
@@ -385,6 +395,10 @@ function buildItems(record: OrderRecord, stageIndex: number, matchedCount: numbe
       page,
       searchText: normalize([matched ? item.supplierName ?? '' : '', request, sku ?? ''].join(' ')),
       batchIndex: batchForItem(item),
+      // Срок отгрузки показываем только у подобранной позиции: у той, что
+      // ещё в подборе, срока ещё нет.
+      shippingEta: matched ? offerEta : null,
+      shippingLabel: stageIndex >= batch.sentStage ? 'Отгружено' : 'Отгрузка',
       deliveryLabel: delivered ? 'Доставлено' : 'Доставка',
       deliveryValue: matched ? batch.day : 'Уточняется',
       deliveryIso: matched ? batch.iso : null,
@@ -546,9 +560,9 @@ export function buildOrderView(input: BuildOrderViewInput): OrderView {
     amountLabel: matchedCount > 0 ? formatMoney(totalKopecks) : 'В расчёте',
     countLabel,
     notifications: buildNotifications(stageIndex, input.notificationsReadAt ?? null),
-    // Инструкция по оплате и реквизиты нужны только на самом этапе оплаты:
-    // до него платить рано, после — уже поздно.
-    payerVisible: stageIndex === 4,
+    // Инструкция по оплате и банковские реквизиты получателя нужны только на
+    // самом этапе оплаты: до него платить рано, после — уже поздно.
+    paymentBlockVisible: stageIndex === 4,
     shippingEta: longestEta(record.items, matchedCount),
     info: STAGE_INFO[stageIndex] ?? '',
     // Основная кнопка есть только на подтверждении предложения: оплата идёт

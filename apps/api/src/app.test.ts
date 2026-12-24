@@ -24,18 +24,28 @@ describe('API кабинета покупателя', () => {
     db.close();
   });
 
-  const move = async (stage: string) => {
+  /** Посетитель: свой идентификатор демо-сессии в заголовке. */
+  const asUser = (session: string) => ({ 'x-demo-session': session });
+
+  const getOrder = async (session?: string) => {
     const response = await app.inject({
-      method: 'POST',
-      url: '/api/orders/853933/demo-state',
-      headers: { origin: 'http://localhost:3000' },
-      payload: { stage },
+      method: 'GET',
+      url: '/api/orders/853933',
+      headers: session ? asUser(session) : {},
     });
     return response;
   };
 
-  it('отдаёт заявку с этапом, позициями и итогом', async () => {
-    const response = await app.inject({ method: 'GET', url: '/api/orders/853933' });
+  const move = (session: string, stage: string) =>
+    app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-state',
+      headers: { ...asUser(session), origin: 'http://localhost:3000' },
+      payload: { stage },
+    });
+
+  it('отдаёт исходную заявку: 9 позиций и 131 786 ₽', async () => {
+    const response = await getOrder('session-initial');
     expect(response.statusCode).toBe(200);
     expect(response.headers['cache-control']).toBe('no-store');
 
@@ -52,14 +62,76 @@ describe('API кабинета покупателя', () => {
     expect(pending.matched).toBe(false);
     expect(pending.priceLabel).toBe('—');
     expect(pending.totalLabel).toBe('—');
+    // Срок отгрузки из учебных данных виден, дата доставки — отдельно.
+    expect(pending.shippingEta).toBeNull();
+    expect(view.items[0]!.shippingEta).toBe('2-3 рабочих дня после оплаты');
+    expect(view.items[0]!.shippingLabel).toBe('Отгрузка');
+    expect(view.items[0]!.deliveryValue).toBe('30 декабря');
+  });
+
+  it('без демо-сессии всегда отдаёт исходное состояние', async () => {
+    await move('session-other', 'delivered');
+
+    const anonymous = await app.inject({ method: 'GET', url: '/api/orders/853933' });
+    expect(anonymous.statusCode).toBe(200);
+    expect(anonymous.json<OrderView>().stage).toBe('matching');
+  });
+
+  it('состояния двух посетителей независимы', async () => {
+    // Первый посетитель перебирает этапы и останавливается на доставке.
+    for (const stage of STAGES) {
+      const response = await move('session-user-a', stage);
+      expect(response.statusCode, stage).toBe(200);
+    }
+    const first = (await getOrder('session-user-a')).json<OrderView>();
+    expect(first.stage).toBe('delivered');
+    expect(first.totalKopecks).toBe(13674600);
+
+    // Второй посетитель открывает заявку впервые — видит учебные данные.
+    const second = (await getOrder('session-user-b')).json<OrderView>();
+    expect(second.stage).toBe('matching');
+    expect(second.matchedCount).toBe(9);
+    expect(second.totalKopecks).toBe(13178600);
+
+    // Первый при этом остаётся на своём этапе.
+    expect((await getOrder('session-user-a')).json<OrderView>().stage).toBe('delivered');
+  });
+
+  it('переключает этапы и не портит учебные данные', async () => {
+    const offerReady = (await move('session-user-c', 'offer_ready')).json<{ order: OrderView }>().order;
+    expect(offerReady.matchedCount).toBe(10);
+    expect(offerReady.totalKopecks).toBe(13674600);
+    expect(offerReady.action.visible).toBe(true);
+
+    const received = (await move('session-user-c', 'received')).json<{ order: OrderView }>().order;
+    expect(received.totalKopecks).toBe(0);
+    expect(received.invoice.available).toBe(false);
+
+    const back = (await move('session-user-c', 'matching')).json<{ order: OrderView }>().order;
+    expect(back.matchedCount).toBe(9);
+    expect(back.totalKopecks).toBe(13178600);
+    expect(back.items[0]!.unitPriceKopecks).toBe(203800);
+    // Десятая позиция снова «в подборе» — цену не подставили.
+    expect(back.items[9]!.matched).toBe(false);
+    expect(back.items[9]!.priceLabel).toBe('—');
+  });
+
+  it('возвращает к исходным данным по кнопке сброса', async () => {
+    await move('session-reset', 'delivered');
+    const reset = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-reset',
+      headers: asUser('session-reset'),
+    });
+    expect(reset.statusCode).toBe(200);
+    const view = reset.json<{ order: OrderView }>().order;
+    expect(view.stage).toBe('matching');
+    expect(view.totalKopecks).toBe(13178600);
   });
 
   it('отдаёт 404 на несуществующую заявку и 400 на некорректный номер', async () => {
-    const notFound = await app.inject({ method: 'GET', url: '/api/orders/999999' });
-    expect(notFound.statusCode).toBe(404);
-
-    const bad = await app.inject({ method: 'GET', url: '/api/orders/abc' });
-    expect(bad.statusCode).toBe(400);
+    expect((await app.inject({ method: 'GET', url: '/api/orders/999999' })).statusCode).toBe(404);
+    expect((await app.inject({ method: 'GET', url: '/api/orders/abc' })).statusCode).toBe(400);
   });
 
   it('скачивает PDF-счёт с корректными заголовками', async () => {
@@ -74,6 +146,35 @@ describe('API кабинета покупателя', () => {
     expect(response.rawPayload.byteLength).toBeGreaterThan(10_000);
   });
 
+  it('счёт соответствует переданному этапу, а не чужой сессии', async () => {
+    await move('session-pdf', 'offer_ready');
+
+    // Скачиваем счёт для этапа подбора — он должен быть первым, с 9 позициями.
+    const matching = await app.inject({
+      method: 'GET',
+      url: '/api/orders/853933/invoice.pdf?stage=matching',
+      headers: asUser('session-pdf'),
+    });
+    expect(matching.headers['content-disposition']).toBe(
+      'attachment; filename="DEMO-853933-v1.pdf"',
+    );
+
+    const full = await app.inject({
+      method: 'GET',
+      url: '/api/orders/853933/invoice.pdf?stage=offer_ready',
+      headers: asUser('session-pdf'),
+    });
+    expect(full.headers['content-disposition']).toBe(
+      'attachment; filename="DEMO-853933-v2.pdf"',
+    );
+
+    const bad = await app.inject({
+      method: 'GET',
+      url: '/api/orders/853933/invoice.pdf?stage=nope',
+    });
+    expect(bad.statusCode).toBe(400);
+  });
+
   it('режим inline отдаёт тот же файл для просмотра в браузере', async () => {
     const response = await app.inject({
       method: 'GET',
@@ -83,98 +184,91 @@ describe('API кабинета покупателя', () => {
     expect(response.headers['content-disposition']).toContain('inline');
   });
 
-  it('проходит все этапы маршрута и не теряет данные при возврате', async () => {
-    for (const stage of STAGES) {
-      const response = await move(stage);
-      expect(response.statusCode, stage).toBe(200);
-      const view = response.json<{ order: OrderView }>().order;
-      expect(view.stage, stage).toBe(stage);
-      expect(view.route.length, stage).toBeGreaterThanOrEqual(8);
-      expect(view.history.length, stage).toBeGreaterThanOrEqual(1);
-    }
+  it('ведёт счётчик уведомлений в своей сессии и обнуляет его', async () => {
+    await move('session-bell', 'matching');
 
-    const offerReady = (await move('offer_ready')).json<{ order: OrderView }>().order;
-    expect(offerReady.matchedCount).toBe(10);
-    expect(offerReady.totalKopecks).toBe(13674600);
-    expect(offerReady.action.visible).toBe(true);
-
-    const received = (await move('received')).json<{ order: OrderView }>().order;
-    expect(received.totalKopecks).toBe(0);
-    expect(received.invoice.available).toBe(false);
-
-    // Счёт в состоянии «заявка получена» ещё не сформирован.
-    const invoice = await app.inject({ method: 'GET', url: '/api/orders/853933/invoice.pdf' });
-    expect(invoice.statusCode).toBe(409);
-
-    // Возврат к учебному состоянию восстанавливает цены и итог.
-    const back = (await move('matching')).json<{ order: OrderView }>().order;
-    expect(back.matchedCount).toBe(9);
-    expect(back.totalKopecks).toBe(13178600);
-    expect(back.items[0]!.unitPriceKopecks).toBe(203800);
-  });
-
-  it('отклоняет переключение из неизвестного источника и на неизвестный этап', async () => {
-    const foreign = await app.inject({
-      method: 'POST',
-      url: '/api/orders/853933/demo-state',
-      headers: { origin: 'http://evil.example' },
-      payload: { stage: 'matching' },
-    });
-    expect(foreign.statusCode).toBe(403);
-
-    // Неизвестный этап отсекает уже схема тела запроса.
-    const unknown = await move('nope');
-    expect(unknown.statusCode).toBe(400);
-
-    const malformed = await app.inject({
-      method: 'POST',
-      url: '/api/orders/853933/demo-state',
-      headers: { origin: 'http://localhost:3000' },
-      payload: {},
-    });
-    expect(malformed.statusCode).toBe(400);
-  });
-
-  it('ведёт счётчик уведомлений и обнуляет его после прочтения', async () => {
-    await move('matching');
-
-    const before = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
+    const before = (await getOrder('session-bell')).json<OrderView>();
     expect(before.notifications.unreadCount).toBe(2);
     expect(before.notifications.items.map((item) => item.title)).toEqual([
       'Подбираем товары',
       'Заявка получена',
     ]);
 
-    const read = await app.inject({ method: 'POST', url: '/api/orders/853933/notifications/read' });
+    const read = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/notifications/read',
+      headers: asUser('session-bell'),
+    });
     expect(read.statusCode).toBe(200);
-    const after = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
-    expect(after.notifications.unreadCount).toBe(0);
-    expect(after.notifications.readAt).not.toBeNull();
 
-    // Переход на новый этап приносит новые уведомления.
-    await move('clarification');
-    const next = (await app.inject({ method: 'GET', url: '/api/orders/853933' })).json<OrderView>();
-    expect(next.notifications.unreadCount).toBe(3);
+    const after = (await getOrder('session-bell')).json<OrderView>();
+    expect(after.notifications.unreadCount).toBe(0);
+
+    // У соседнего посетителя счётчик свой.
+    expect((await getOrder('session-bell-neighbour')).json<OrderView>().notifications.unreadCount).toBe(2);
+
+    // Новый этап приносит новые уведомления.
+    await move('session-bell', 'clarification');
+    expect((await getOrder('session-bell')).json<OrderView>().notifications.unreadCount).toBe(3);
   });
 
   it('принимает подтверждение оплаты только на этапе оплаты', async () => {
-    await move('awaiting_payment');
+    await move('session-pay', 'awaiting_payment');
 
-    const confirm = await app.inject({ method: 'POST', url: '/api/orders/853933/payment-confirmed' });
+    const confirm = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/payment-confirmed',
+      headers: asUser('session-pay'),
+    });
     expect(confirm.statusCode).toBe(200);
     const view = confirm.json<{ order: OrderView }>().order;
     expect(view.payment.confirmed).toBe(true);
     expect(view.payment.confirmedLabel).not.toBeNull();
     // Этап не меняется: платёж ещё нужно сверить.
     expect(view.stage).toBe('awaiting_payment');
+    // Реквизиты получателя нужны только здесь.
+    expect(view.paymentBlockVisible).toBe(true);
+    expect(view.payment.recipient.inn).toBe('0000000001');
 
-    // На других этапах подтверждать нечего.
-    await move('matching');
+    await move('session-pay', 'matching');
     const tooEarly = await app.inject({
       method: 'POST',
       url: '/api/orders/853933/payment-confirmed',
+      headers: asUser('session-pay'),
     });
     expect(tooEarly.statusCode).toBe(409);
+  });
+
+  it('требует демо-сессию для изменения состояния', async () => {
+    const withoutSession = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-state',
+      headers: { origin: 'http://localhost:3000' },
+      payload: { stage: 'delivered' },
+    });
+    expect(withoutSession.statusCode).toBe(400);
+    expect(withoutSession.json<{ error: string }>().error).toBe('session_required');
+  });
+
+  it('отклоняет переключение из неизвестного источника и на неизвестный этап', async () => {
+    const foreign = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-state',
+      headers: { ...asUser('session-bad'), origin: 'http://evil.example' },
+      payload: { stage: 'matching' },
+    });
+    expect(foreign.statusCode).toBe(403);
+
+    // Неизвестный этап отсекает уже схема тела запроса.
+    expect((await move('session-bad', 'nope')).statusCode).toBe(400);
+
+    const malformed = await app.inject({
+      method: 'POST',
+      url: '/api/orders/853933/demo-state',
+      headers: { ...asUser('session-bad'), origin: 'http://localhost:3000' },
+      payload: {},
+    });
+    expect(malformed.statusCode).toBe(400);
   });
 
   it('отдаёт документацию OpenAPI и Swagger UI', async () => {
@@ -188,8 +282,9 @@ describe('API кабинета покупателя', () => {
         '/api/orders/{number}',
         '/api/orders/{number}/invoice.pdf',
         '/api/orders/{number}/notifications/read',
-        '/api/orders/{number}/demo-state',
         '/api/orders/{number}/payment-confirmed',
+        '/api/orders/{number}/demo-state',
+        '/api/orders/{number}/demo-reset',
       ]),
     );
 

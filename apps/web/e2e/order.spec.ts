@@ -24,6 +24,22 @@ async function bodyText(page: Page): Promise<string> {
   return normalize(await page.locator('body').innerText());
 }
 
+/**
+ * Ждём гидратацию: в dev-режиме страница компилируется на лету, и клик,
+ * сделанный до неё, просто теряется. Признак готовности — обработчик
+ * переключателя демо, который появляется только после гидратации.
+ */
+async function waitHydrated(page: Page): Promise<void> {
+  await page.waitForFunction(() => {
+    const toggle = document.getElementById('demoToggle');
+    if (!toggle) return false;
+    // У серверной разметки нет обработчиков, у гидратированной появляется
+    // служебное поле React.
+    const keys = Object.keys(toggle as unknown as Record<string, unknown>);
+    return keys.some((key) => key.startsWith('__react'));
+  });
+}
+
 test.beforeEach(async ({ page }) => {
   await setStage(page, 'matching');
 });
@@ -43,9 +59,84 @@ test.describe('карточка заявки', () => {
     expect(text).toContain('За 9 позиций');
     expect(text).toContain('Подобрано 9 из 10');
 
-    // Реквизиты до оплаты не показываются: они нужны только к оплате.
+    // Инструкция по оплате и банковские реквизиты получателя — только к оплате.
     await expect(page.locator('#payInfo')).toHaveCount(0);
-    await expect(page.locator('#org')).toHaveCount(0);
+  });
+
+  test('реквизиты покупателя доступны сразу — по ссылке под номером заявки', async ({ page }) => {
+    await expect(page.locator('.payerLine')).toContainText('ООО Учебный покупатель');
+    await waitHydrated(page);
+
+    await page.click('.payerLink');
+    await expect(page.locator('#dialogTitle')).toHaveText('Реквизиты покупателя');
+    const requisites = normalize(await page.locator('dialog').innerText());
+    expect(requisites).toContain('ООО Учебный покупатель');
+    expect(requisites).toContain('0000000000');
+    expect(requisites).toContain('000000000');
+    expect(requisites).toContain('Учебный адрес, дом 0');
+    expect(requisites).toContain('buyer@example.com');
+    expect(await page.locator('#copyAll').count()).toBe(1);
+    await page.click('#close');
+  });
+
+  test('срок отгрузки из учебных данных виден в строке позиции', async ({ page }) => {
+    const first = page.locator('.item').first();
+    await expect(first).toContainText('Отгрузка');
+    await expect(first).toContainText('2-3 рабочих дня после оплаты');
+    // Плановая доставка — отдельно, в шапке поставки.
+    await expect(page.locator('.shipment').first().locator('.groupHead')).toContainText(
+      '30 декабря 2026',
+    );
+  });
+
+  test('два посетителя видят свои состояния, и счёт совпадает с экраном', async ({ browser }) => {
+    const first = await browser.newContext();
+    const second = await browser.newContext();
+    const pageOne = await first.newPage();
+    const pageTwo = await second.newPage();
+
+    await pageOne.goto('/');
+    await pageTwo.goto('/');
+    await pageOne.waitForLoadState('networkidle');
+    await pageTwo.waitForLoadState('networkidle');
+    await waitHydrated(pageOne);
+    await waitHydrated(pageTwo);
+
+    // Второй посетитель уводит свою заявку на последний этап.
+    await pageTwo.click('#demoToggle');
+    await pageTwo.locator('.choice[data-state="9"]').click();
+    await expect(pageTwo.locator('#badge')).toHaveText('Доставлено');
+
+    // Первый обновляет страницу — остаётся на исходных данных.
+    await pageOne.reload();
+    await pageOne.waitForLoadState('networkidle');
+    await expect(pageOne.locator('#badge')).toHaveText('Подбираем товары');
+    expect(normalize(await pageOne.locator('#amount').innerText())).toContain('131 786');
+
+    // И его счёт — первой версии, с той же суммой.
+    const [download] = await Promise.all([
+      pageOne.waitForEvent('download'),
+      pageOne.click('#download'),
+    ]);
+    expect(download.suggestedFilename()).toBe('DEMO-853933-v1.pdf');
+
+    // У второго состояние своё.
+    expect(normalize(await pageTwo.locator('#amount').innerText())).toContain('136 746');
+
+    await first.close();
+    await second.close();
+  });
+
+  test('кнопка сброса возвращает исходные данные', async ({ page }) => {
+    await setStage(page, 'delivered');
+    await expect(page.locator('#badge')).toHaveText('Доставлено');
+
+    await waitHydrated(page);
+    await page.click('#demoToggle');
+    await page.click('#demoReset');
+
+    await expect(page.locator('#badge')).toHaveText('Подбираем товары');
+    expect(normalize(await page.locator('#amount').innerText())).toContain('131 786');
   });
 
   test('счётчик уведомлений на иконке и в заголовке вкладки, обнуляется после прочтения', async ({ page }) => {
@@ -304,7 +395,8 @@ test.describe('страница позиции', () => {
     expect(product).toContain('Исходный запрос');
     expect(product).toContain('2 038 ₽');
     expect(product).toContain('16 304 ₽');
-    expect(product).toContain('План доставки');
+    expect(product).toContain('Плановая доставка');
+    expect(product).toContain('2-3 рабочих дня после оплаты');
     expect(product).toContain('30 декабря 2026');
 
     await page.click('#product nav a');

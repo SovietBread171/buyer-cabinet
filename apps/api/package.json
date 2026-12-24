@@ -8,7 +8,7 @@
     "dev": "tsx watch --disable-warning=ExperimentalWarning --experimental-sqlite src/server.ts",
     "start": "tsx --disable-warning=ExperimentalWarning --experimental-sqlite src/server.ts",
     "seed": "tsx --disable-warning=ExperimentalWarning --experimental-sqlite src/seed-cli.ts",
-    "test": "vitest run",
+    "test": "NODE_OPTIONS=\"--disable-warning=ExperimentalWarning --experimental-sqlite\" vitest run",
     "typecheck": "tsc --noEmit",
     "invoice:compare": "node scripts/compare-invoice.mjs"
   },

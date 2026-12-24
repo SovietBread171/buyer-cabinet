@@ -1,8 +1,8 @@
 import {
   DEFAULT_STAGE,
   STAGE_META,
+  STAGES,
   lineTotalKopecks,
-  validateStage,
   type OrderItemRecord,
   type OrderRecord,
   type Stage,
@@ -12,9 +12,13 @@ import { DEMO_CANDIDATE, readMaterialsOrder } from './seed-data';
 
 export interface LoadedOrder {
   record: OrderRecord;
-  stage: Stage;
   createdAt: string;
-  updatedAt: string;
+}
+
+/** Состояние посетителя: этап заявки, уведомления, подтверждение оплаты. */
+export interface DemoSession {
+  id: string;
+  stage: Stage;
   notificationsReadAt: string | null;
   paymentConfirmedAt: string | null;
 }
@@ -27,11 +31,7 @@ interface OrderRow {
   invoice_number: string;
   invoice_is_training: number;
   invoice_note: string | null;
-  stage: string;
-  notifications_read_at: string | null;
-  payment_confirmed_at: string | null;
   created_at: string;
-  updated_at: string;
 }
 
 interface ItemRow {
@@ -43,13 +43,23 @@ interface ItemRow {
   unit: string;
   unit_price_kopecks: number | null;
   shipping_eta: string | null;
-  status: string;
   offer_supplier_name: string | null;
   offer_supplier_sku: string | null;
   offer_unit_price_kopecks: number | null;
   offer_shipping_eta: string | null;
 }
 
+interface SessionRow {
+  id: string;
+  stage: string;
+  notifications_read_at: string | null;
+  payment_confirmed_at: string | null;
+}
+
+/**
+ * Учебные данные заявки. Не меняются: этап заявки хранится в демо-сессии,
+ * а состав строки выводится из этапа при сборке представления.
+ */
 export function loadOrder(db: Db, number: string): LoadedOrder | null {
   const row = db.prepare('SELECT * FROM orders WHERE number = ?').get(number) as
     | OrderRow
@@ -74,22 +84,13 @@ export function loadOrder(db: Db, number: string): LoadedOrder | null {
     items: items.map(toItemRecord),
   };
 
-  return {
-    record,
-    stage: row.stage as Stage,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    notificationsReadAt: row.notifications_read_at ?? null,
-    paymentConfirmedAt: row.payment_confirmed_at ?? null,
-  };
+  return { record, createdAt: row.created_at };
 }
 
 function toItemRecord(row: ItemRow): OrderItemRecord {
   // Сумма по строке не хранится в БД: считаем её из количества и цены.
   const lineTotal =
-    row.status === 'matched' && row.unit_price_kopecks !== null
-      ? lineTotalKopecks(row.quantity, row.unit_price_kopecks)
-      : null;
+    row.unit_price_kopecks === null ? null : lineTotalKopecks(row.quantity, row.unit_price_kopecks);
 
   return {
     id: row.id,
@@ -101,7 +102,9 @@ function toItemRecord(row: ItemRow): OrderItemRecord {
     unitPriceKopecks: row.unit_price_kopecks,
     lineTotalKopecks: lineTotal,
     shippingEta: row.shipping_eta,
-    status: row.status === 'matched' ? 'matched' : 'pending',
+    // В учебных данных позиция 10 ждёт подбора, поэтому её предложение
+    // лежит только в справочной части — оно нужно на этапах, где подобрано всё.
+    status: row.supplier_name === null && row.unit_price_kopecks === null ? 'pending' : 'matched',
     offer: {
       supplierName: row.offer_supplier_name,
       supplierSku: row.offer_supplier_sku,
@@ -125,14 +128,14 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
 
   const insertOrder = db.prepare(`
     INSERT INTO orders (number, currency, payment_status_source, payer_json, invoice_number,
-      invoice_is_training, invoice_note, stage, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      invoice_is_training, invoice_note, created_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
   `);
   const insertItem = db.prepare(`
     INSERT INTO order_items (order_number, id, client_name, supplier_name, supplier_sku, quantity, unit,
-      unit_price_kopecks, shipping_eta, status, offer_supplier_name, offer_supplier_sku,
+      unit_price_kopecks, shipping_eta, offer_supplier_name, offer_supplier_sku,
       offer_unit_price_kopecks, offer_shipping_eta)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `);
 
   withTransaction(db, () => {
@@ -144,8 +147,6 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
       record.invoice.number,
       record.invoice.isTraining ? 1 : 0,
       record.invoice.note ?? null,
-      DEFAULT_STAGE,
-      createdAt,
       createdAt,
     );
 
@@ -178,7 +179,6 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
         item.unit,
         item.unitPriceKopecks,
         item.shippingEta,
-        item.status,
         offer.supplierName,
         offer.supplierSku,
         offer.unitPriceKopecks,
@@ -187,24 +187,63 @@ export function seedOrder(db: Db, now: Date = new Date()): void {
     }
   });
 
-  applyStage(db, record.number, DEFAULT_STAGE, now);
+  void now;
 }
 
-/**
- * Отмечает уведомления прочитанными: запоминаем время последнего входящего
- * события текущего этапа, чтобы следующее событие снова считалось новым.
- */
-export function markNotificationsRead(
-  db: Db,
-  orderNumber: string,
-  readAt: string | null,
-  now: Date = new Date(),
-): void {
+// --- Демо-сессии -------------------------------------------------------------
+
+/** Состояние посетителя. Первое обращение всегда открывает учебный этап. */
+export function getSession(db: Db, sessionId: string, now: Date = new Date()): DemoSession {
+  const row = db
+    .prepare('SELECT id, stage, notifications_read_at, payment_confirmed_at FROM demo_sessions WHERE id = ?')
+    .get(sessionId) as unknown as SessionRow | undefined;
+
+  if (row) {
+    return {
+      id: row.id,
+      stage: row.stage as Stage,
+      notificationsReadAt: row.notifications_read_at,
+      paymentConfirmedAt: row.payment_confirmed_at,
+    };
+  }
+
+  const stamp = now.toISOString();
+  db.prepare(`
+    INSERT INTO demo_sessions (id, order_number, stage, notifications_read_at, payment_confirmed_at,
+      created_at, updated_at)
+    VALUES (?, ?, ?, NULL, NULL, ?, ?)
+  `).run(sessionId, ORDER_NUMBER_PLACEHOLDER, DEFAULT_STAGE, stamp, stamp);
+
+  return {
+    id: sessionId,
+    stage: DEFAULT_STAGE,
+    notificationsReadAt: null,
+    paymentConfirmedAt: null,
+  };
+}
+
+/** Номер заявки в прототипе один; храним его в сессии для полноты модели. */
+const ORDER_NUMBER_PLACEHOLDER = '853933';
+
+export function isValidStage(stage: string): stage is Stage {
+  return (STAGES as readonly string[]).includes(stage);
+}
+
+export function setSessionStage(db: Db, sessionId: string, stage: Stage, now: Date = new Date()): void {
+  // Новый этап — новые уведомления и снятое подтверждение оплаты.
+  db.prepare(
+    `UPDATE demo_sessions
+       SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
+     WHERE id = ?`,
+  ).run(stage, now.toISOString(), sessionId);
+}
+
+export function markNotificationsRead(db: Db, sessionId: string, readAt: string | null, now: Date = new Date()): void {
   if (readAt === null) return;
-  db.prepare('UPDATE orders SET notifications_read_at = ?, updated_at = ? WHERE number = ?').run(
+  db.prepare('UPDATE demo_sessions SET notifications_read_at = ?, updated_at = ? WHERE id = ?').run(
     readAt,
     now.toISOString(),
-    orderNumber,
+    sessionId,
   );
 }
 
@@ -212,88 +251,21 @@ export function markNotificationsRead(
  * Покупатель подтвердил оплату счёта. Деньги при этом не двигаются: компания
  * сверяет поступление, поэтому этап остаётся «Ожидает оплаты».
  */
-export function markPaymentConfirmed(db: Db, orderNumber: string, now: Date = new Date()): void {
-  db.prepare('UPDATE orders SET payment_confirmed_at = ?, updated_at = ? WHERE number = ?').run(
+export function markPaymentConfirmed(db: Db, sessionId: string, now: Date = new Date()): void {
+  db.prepare('UPDATE demo_sessions SET payment_confirmed_at = ?, updated_at = ? WHERE id = ?').run(
     now.toISOString(),
     now.toISOString(),
-    orderNumber,
+    sessionId,
   );
 }
 
-export interface ApplyStageResult {
-  ok: true;
-  stage: Stage;
-  matchedCount: number;
+/** Возврат к исходным данным учебной заявки. */
+export function resetSession(db: Db, sessionId: string, now: Date = new Date()): void {
+  db.prepare(
+    `UPDATE demo_sessions
+       SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
+     WHERE id = ?`,
+  ).run(DEFAULT_STAGE, now.toISOString(), sessionId);
 }
 
-/**
- * Переводит заявку на нужный этап маршрута.
- * В продукте этапы двигает учётная система, здесь — демо-переключатель,
- * чтобы проверяющий увидел все состояния интерфейса.
- */
-export function applyStage(
-  db: Db,
-  orderNumber: string,
-  stage: Stage,
-  now: Date = new Date(),
-): ApplyStageResult {
-  const order = loadOrder(db, orderNumber);
-  if (!order) throw new Error(`Заявка ${orderNumber} не найдена`);
-
-  const items = db
-    .prepare('SELECT * FROM order_items WHERE order_number = ? ORDER BY id')
-    .all(orderNumber) as unknown as ItemRow[];
-
-  const matchedCount = STAGE_META[stage].matchedCount;
-
-  // Проверяем состояние до записи: количество подобранных позиций должно
-  // соответствовать этапу, иначе покупатель увидит противоречивые данные.
-  const violations = validateStage({
-    stage,
-    items: items.map((item, index) => ({
-      status: index < matchedCount ? ('matched' as const) : ('pending' as const),
-    })),
-  });
-  if (violations.length > 0) {
-    throw new Error(`Этап «${stage}» не согласован с составом заявки: ${violations.join('; ')}`);
-  }
-
-  const updateItem = db.prepare(`
-    UPDATE order_items SET status = ?, supplier_name = ?, supplier_sku = ?,
-      unit_price_kopecks = ?, shipping_eta = ?
-    WHERE order_number = ? AND id = ?
-  `);
-
-  withTransaction(db, () => {
-    items.forEach((item, index) => {
-      const matched = index < matchedCount;
-      if (matched) {
-        // Предложение поставщика берём из справочной части строки: она
-        // сохраняется, даже если позиция успела побывать «в подборе».
-        updateItem.run(
-          'matched',
-          item.offer_supplier_name,
-          item.offer_supplier_sku,
-          item.offer_unit_price_kopecks,
-          item.offer_shipping_eta,
-          orderNumber,
-          item.id,
-        );
-      } else {
-        // Пока позиция не подобрана, покупателю не показываются ни товар, ни цена.
-        updateItem.run('pending', null, null, null, null, orderNumber, item.id);
-      }
-    });
-
-    // В демо-режиме переход на другой этап сбрасывает отметку о прочтении:
-    // на новом этапе у покупателя снова есть новые уведомления.
-    // Демо-переключатель: новый этап — новые уведомления и снятое подтверждение оплаты.
-    db.prepare(
-      `UPDATE orders
-         SET stage = ?, notifications_read_at = NULL, payment_confirmed_at = NULL, updated_at = ?
-       WHERE number = ?`,
-    ).run(stage, now.toISOString(), orderNumber);
-  });
-
-  return { ok: true, stage, matchedCount };
-}
+export { STAGE_META };
